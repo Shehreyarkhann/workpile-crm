@@ -4,14 +4,16 @@ import { createHash, randomBytes, createHmac, timingSafeEqual } from "node:crypt
 import { db, uid, now, hashPassword, verifyPassword, apiKeyHash, logEvent, audit, withTx } from "./db.ts";
 import { triageLead, packetCheck, demandGap, demandPool, injectionScan } from "./agents.ts";
 import { assignLeadNo, assignQuoteNo, assignProjectNo, bumpProjectIteration, ensureNumbers } from "./numbering.ts";
-import { WO_STATUSES, createWorkOrder, listWorkOrders, decorateWO, ensureDefaultWorkOrder, rateForClass, dependencyBlock, openChecklistCount, ensureWOTemplates } from "./work-orders.ts";
+import { WO_STATUSES, createWorkOrder, listWorkOrders, decorateWO, ensureDefaultWorkOrder, rateForClass, dependencyBlock, openChecklistCount, ensureWOTemplates, photoGateForWO } from "./work-orders.ts";
 import { buildWorkspaceExport } from "./export.ts";
 import { portalAccountByToken, buildPortalData, renderPortalHtml } from "./portal.ts";
 import { REPORT_KINDS, parseRecipients, sendScheduledReport } from "./report-schedules.ts";
 import { localParts, localToday } from "./tz.ts";
 import { newTotpSecret, verifyTotp, otpauthUrl, createMfaPending, peekMfaPending, consumeMfaPending } from "./mfa.ts";
 import { ensureInspTemplates, createInspection, decorateInsp, inspProgress, inspectionGateForWO, photoRequiredMissing, logInspEvent, parseSections, INSP_RESULTS } from "./inspections.ts";
-import { closeReadiness, derivedStage, stageDrift } from "./readiness.ts";
+import { closeReadiness, derivedStage, stageDrift, STAGE_RANK } from "./readiness.ts";
+import { scanIntegrity, recordScan, INTEGRITY_CHECKS } from "./integrity.ts";
+import { parseReconCsv, matchReconRow, applyReconRow } from "./recon.ts";
 import { ensureReportTemplates, listReportTemplates, buildReportContext, renderReportHtml, generateReport, listReports, sampleReportContext } from "./reports.ts";
 import { jobMoney, estLineCost } from "./money.ts";
 import { storageGet } from "./storage.ts";
@@ -1470,12 +1472,12 @@ app.post("/api/jobs/:id/work-orders", requireAuth, modGate("jobs", "edit"), (req
 app.get("/api/work-orders/:id", requireAuth, modGate("jobs"), (req: any, res) => {
   const wo = db.prepare("SELECT * FROM work_orders WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
   if (!wo) return res.status(404).json({ error: { code: "not_found" } });
-  const files = db.prepare("SELECT id,name,mime,size,created_at FROM attachments WHERE workspace_id=? AND entity_type='work_order' AND entity_id=? ORDER BY created_at DESC").all(req.user.workspace_id, wo.id);
+  const files = db.prepare("SELECT id,name,mime,size,tag,created_at FROM attachments WHERE workspace_id=? AND entity_type='work_order' AND entity_id=? ORDER BY created_at DESC").all(req.user.workspace_id, wo.id);
   const personName = (r: any) => r.user_id ? (db.prepare("SELECT name FROM users WHERE id=?").get(r.user_id) as any)?.name : r.worker_id ? (db.prepare("SELECT name FROM workers WHERE id=?").get(r.worker_id) as any)?.name : null;
   const time_entries = (db.prepare("SELECT * FROM wo_time_entries WHERE workspace_id=? AND work_order_id=? ORDER BY COALESCE(work_date, started_at, created_at) DESC").all(req.user.workspace_id, wo.id) as any[]).map(r => ({ ...r, person_name: personName(r), cost: r.hours ? Math.round(r.hours * (r.rate || 0) * 100) / 100 : null }));
   const materials_list = db.prepare("SELECT * FROM wo_materials WHERE workspace_id=? AND work_order_id=? ORDER BY created_at").all(req.user.workspace_id, wo.id);
   const checklist_items = db.prepare("SELECT * FROM wo_checklist WHERE workspace_id=? AND work_order_id=? ORDER BY sort, created_at").all(req.user.workspace_id, wo.id);
-  res.json({ ...decorateWO(req.user.workspace_id, wo), files, time_entries, materials_list, checklist_items });
+  res.json({ ...decorateWO(req.user.workspace_id, wo), files, photo_gate: photoGateForWO(req.user.workspace_id, wo), time_entries, materials_list, checklist_items });
 });
 app.patch("/api/work-orders/:id", requireAuth, modGate("jobs", "edit"), (req: any, res) => {
   const wo = db.prepare("SELECT * FROM work_orders WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
@@ -1493,6 +1495,12 @@ app.patch("/api/work-orders/:id", requireAuth, modGate("jobs", "edit"), (req: an
       if (!(["OWNER", "OPS_ADMIN"].includes(req.user.role) && reason)) return res.status(422).json({ error: { code: "inspections_open", message: `This work order has ${gate.open} open inspection(s)${gate.failed ? ` and ${gate.failed} failed inspection(s)` : ""}${gate.actions_open ? ` and ${gate.actions_open} open corrective action(s)` : ""}. Close or pass them first, or an owner/ops admin can complete it with an override reason.`, open: gate.open, failed: gate.failed, actions_open: gate.actions_open } });
       audit(req.user.workspace_id, req.user.id, "wo_complete_override", "work_order", wo.id, { reason: reason.slice(0, 300), open: gate.open, failed: gate.failed });
     }
+    const pg = photoGateForWO(req.user.workspace_id, wo);
+    if (pg.blocked) {
+      const reason3 = String(b.override_reason || "").trim();
+      if (!(["OWNER", "OPS_ADMIN"].includes(req.user.role) && reason3)) return res.status(422).json({ error: { code: "photos_missing", message: `This work order is missing its required ${pg.missing.join(" and ")} photo(s). Upload them, or an owner/ops admin can complete it with an override reason.`, missing: pg.missing, rule: pg.rule } });
+      audit(req.user.workspace_id, req.user.id, "wo_complete_override", "work_order", wo.id, { reason: reason3.slice(0, 300), photos_missing: pg.missing });
+    }
     const openChk = openChecklistCount(req.user.workspace_id, wo.id);
     if (openChk > 0) {
       const reason2 = String(b.override_reason || "").trim();
@@ -1500,6 +1508,7 @@ app.patch("/api/work-orders/:id", requireAuth, modGate("jobs", "edit"), (req: an
       audit(req.user.workspace_id, req.user.id, "wo_complete_override", "work_order", wo.id, { reason: reason2.slice(0, 300), open_checklist: openChk });
     }
   }
+  if (b.photo_rule !== undefined && ["before", "after", "both", "none"].includes(String(b.photo_rule))) db.prepare("UPDATE work_orders SET photo_rule=? WHERE id=?").run(String(b.photo_rule), wo.id);
   db.prepare("UPDATE work_orders SET title=?, description=?, status=?, pm_id=?, scheduled_start=?, scheduled_end=?, location=?, notes=?, completed_at=?, updated_at=?, est_hours=?, percent_complete=?, depends_on_id=? WHERE id=?")
     .run(b.title !== undefined ? String(b.title).slice(0, 160) : wo.title, b.description !== undefined ? String(b.description) : wo.description, status,
       b.pm_id !== undefined ? (b.pm_id || null) : wo.pm_id, b.scheduled_start !== undefined ? (b.scheduled_start || null) : wo.scheduled_start,
@@ -2597,6 +2606,18 @@ app.get("/api/queue", requireAuth, (req: any, res) => {
     items.push({ id: "q_fr_" + f.id, type: "field_report", score: 52, title: `Field report missing — ${f.who || "worker"}`, subtitle: `Report for ${f.report_date} not filed`, lead_id: f.lead_id || null, primary: { kind: "open_ops", label: "Chase" } });
   for (const s2 of db.prepare("SELECT t.*, COALESCE(w.name,u.name) who FROM timesheets t LEFT JOIN workers w ON w.id=t.worker_id LEFT JOIN users u ON u.id=t.manager_id WHERE t.workspace_id=? AND t.status='missing' AND t.week_of<? ORDER BY t.week_of LIMIT 20").all(ws, weekStartOf(new Date())) as any[])
     items.push({ id: "q_ts_" + s2.id, type: "timesheet", score: 48, title: `Timesheet missing — ${s2.who || "worker"}`, subtitle: `Week of ${s2.week_of} not submitted`, primary: { kind: "open_ops", label: "Chase" } });
+  // v120 (S4): integrity hits ride the queue — one card per condition,
+  // deduped against the v117 close/drift cards for the same project.
+  try {
+    const closeCarded = new Set(items.filter((i: any) => i.type === "ready_to_close").map((i: any) => i.job_id));
+    const driftCarded = new Set(items.filter((i: any) => i.type === "stage_drift").map((i: any) => i.job_id));
+    for (const h of scanIntegrity(ws).hits) {
+      if (![2, 3, 4, 7, 9, 13].includes(h.check)) continue;
+      if (h.check === 2 && closeCarded.has(h.job_id)) continue;
+      if (h.check === 3 && driftCarded.has(h.job_id)) continue;
+      items.push({ id: "q_int_" + h.id, type: "integrity", score: 57, title: h.title, subtitle: h.evidence, job_id: h.job_id || undefined, lead_id: h.lead_id || undefined, primary: { kind: h.job_id ? "open_job" : "open_lead", label: "Review" } });
+    }
+  } catch { /* integrity never blocks the queue */ }
   items.sort((a, b) => b.score - a.score);
   { const p = permsOf(req.user); if (p.leads_scope !== "all") { items = items.filter(i => { if ((i as any).lead_id) { const l = db.prepare("SELECT owner_id, pm_id FROM leads WHERE id=?").get((i as any).lead_id) as any; if (l && !leadVisible(req.user, l)) return false; } if (i.type === "approval") { const ap = db.prepare("SELECT approver_id FROM approvals WHERE id=?").get(i.id.replace("q_appr_", "")) as any; if (ap && ap.approver_id !== req.user.id && !p.can_approve) return false; } return true; }); } }
   res.json({ items: items.slice(0, 100), total: items.length, by_type: items.reduce((m: any, i: any) => { m[i.type] = (m[i.type] || 0) + 1; return m; }, {}) });
@@ -2754,7 +2775,7 @@ app.post("/api/public/backlog-audit", (req: any, res) => { const rows = Array.is
 app.get("/audit", (_req: any, res) => { res.setHeader("Content-Type", "text/html"); res.send(AUDIT_PAGE); });
 app.get("/api/admin/activation", requireAuth, requirePlatformAdmin, (_req: any, res) => { const wss = db.prepare("SELECT id, name, plan, created_at FROM workspaces ORDER BY created_at").all() as any[]; const M = ["has_leads", "has_proposals", "has_decided_approval", "has_jobs", "has_won", "has_team"]; const rows = wss.map(w => { const c = (sql: string) => (db.prepare(sql).get(w.id) as any)?.c || 0; return { workspace: w.name, plan: w.plan, has_leads: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=?") > 0, has_proposals: c("SELECT COUNT(*) c FROM proposals WHERE workspace_id=?") > 0, has_decided_approval: c("SELECT COUNT(*) c FROM approvals WHERE workspace_id=? AND decision IS NOT NULL") > 0, has_jobs: c("SELECT COUNT(*) c FROM jobs WHERE workspace_id=?") > 0, has_won: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=? AND state='WON'") > 0, has_team: c("SELECT COUNT(*) c FROM users WHERE workspace_id=?") > 1 }; }); const summary: any = {}; for (const m of M) summary[m] = rows.length ? Math.round(1000 * rows.filter(r => (r as any)[m]).length / rows.length) / 10 : 0; res.json({ workspaces: rows, milestone_pct: summary }); });
 app.get("/api/metrics/periods", requireAuth, (req: any, res) => { const ws = req.user.workspace_id; const dow = (new Date().getUTCDay() + 6) % 7; const monday = new Date(Date.now() - dow * 86400000); monday.setUTCHours(0, 0, 0, 0); const thisStart = monday.toISOString(); const lastStart = new Date(monday.getTime() - 7 * 86400000).toISOString(); const win = (a: string, b: string | null) => { const c = (sql: string, ...p: any[]) => (db.prepare(sql).get(...p) as any)?.v || 0; const cond = (col: string) => b ? `${col}>=? AND ${col}<?` : `${col}>=?`; const args = b ? [ws, a, b] : [ws, a]; return { leads_created: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND ${cond("created_at")}`, ...args), proposals_sent: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND ${cond("sent_at")}`, ...args), proposals_live: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='live' AND ${cond("sent_at")}`, ...args), proposals_test_mode: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='test' AND ${cond("sent_at")}`, ...args), won: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND state='WON' AND ${cond("updated_at")}`, ...args), jobs_created: c(`SELECT COUNT(*) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args), signed_value: c(`SELECT COALESCE(SUM(value),0) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args) }; }; res.json({ this_week: win(thisStart, null), last_week: win(lastStart, thisStart), week_start: thisStart, note: "Event counts by timestamp in each window (Mon–Sun UTC). Won is counted when the lead entered WON (updated_at); signed value sums jobs created in the window." }); });
-export const APP_VERSION = "v119";
+export const APP_VERSION = "v120";
 app.get("/api/health/deep", (_req: any, res) => { let dbOk = true; try { db.prepare("SELECT 1").get(); } catch { dbOk = false; } res.json({ ok: dbOk, db: dbOk ? "ok" : "error", version: APP_VERSION, jobs: jobStats(), outbox_pending: outboxPending(), time: now() }); });
 app.get("/api/admin/platform", requireAuth, requirePlatformAdmin, (_req: any, res) => { res.json({ workspaces: (db.prepare("SELECT COUNT(*) c FROM workspaces").get() as any).c, users: (db.prepare("SELECT COUNT(*) c FROM users").get() as any).c, jobs: jobStats(), outbox_pending: outboxPending(), dead_jobs: db.prepare("SELECT id, kind, attempts, last_error, created_at FROM background_jobs WHERE status='dead' ORDER BY created_at DESC LIMIT 10").all(), dead_deliveries: (db.prepare("SELECT COUNT(*) c FROM outcome_deliveries WHERE last_status IN ('dead','dead_letter','failed') AND superseded_at IS NULL").get() as any).c }); });
 app.post("/api/admin/impersonate", requireAuth, requirePlatformAdmin, (req: any, res) => {
@@ -3353,6 +3374,98 @@ app.post("/api/proposals/:id/send", requireAuth, async (req: any, res) => {
   res.status(201).json({ status: r.status, channel, to, sign_link: link });
 });
 // v117 (S3): sent-quote aging — nothing ages in silence; 90+ is a decision.
+// ---------- v120: Integrity Center (S4) ----------
+// ---------- v120: Reconciliation import (S6) ----------
+app.post("/api/recon/import", requireAuth, modGate("ops", "edit"), (req: any, res) => {
+  const ws = req.user.workspace_id; const kind = String(req.body?.kind || "payments");
+  if (!["payments", "invoices"].includes(kind)) return res.status(422).json({ error: { code: "bad_kind" } });
+  const parsed = parseReconCsv(String(req.body?.csv || ""));
+  if (parsed.error) return res.status(422).json({ error: { code: "bad_csv", message: parsed.error } });
+  const impId = uid("recon");
+  const summary = { matched: 0, conflicting: 0, no_source: 0 };
+  db.prepare("INSERT INTO recon_imports (id, workspace_id, kind, filename, status, summary, created_by, created_at) VALUES (?,?,?,?,'review','{}',?,?)").run(impId, ws, kind, String(req.body?.filename || "paste.csv").slice(0, 120), req.user.id, now());
+  for (const o of parsed.records) {
+    const m = matchReconRow(ws, kind, o);
+    summary[m.bucket as keyof typeof summary]++;
+    db.prepare("INSERT INTO recon_rows (id, import_id, workspace_id, raw, bucket, reason, match_job_id, match_invoice_id, proposal, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)").run(uid("rrow"), impId, ws, JSON.stringify(o), m.bucket, m.reason, m.match_job_id, m.match_invoice_id, m.proposal ? JSON.stringify(m.proposal) : null, now());
+  }
+  db.prepare("UPDATE recon_imports SET summary=? WHERE id=?").run(JSON.stringify(summary), impId);
+  audit(ws, req.user.id, "recon.import", "recon_import", impId, { kind, ...summary });
+  res.status(201).json({ id: impId, summary });
+});
+app.get("/api/recon", requireAuth, modGate("ops"), (req: any, res) => {
+  res.json((db.prepare("SELECT * FROM recon_imports WHERE workspace_id=? ORDER BY created_at DESC LIMIT 20").all(req.user.workspace_id) as any[]).map(i => ({ ...i, summary: JSON.parse(i.summary || "{}") })));
+});
+app.get("/api/recon/:id", requireAuth, modGate("ops"), (req: any, res) => {
+  const imp = db.prepare("SELECT * FROM recon_imports WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
+  if (!imp) return res.status(404).json({ error: { code: "not_found" } });
+  const rows = (db.prepare("SELECT * FROM recon_rows WHERE import_id=? ORDER BY bucket, created_at").all(imp.id) as any[]).map(r => ({ ...r, raw: JSON.parse(r.raw || "{}"), proposal: r.proposal ? JSON.parse(r.proposal) : null }));
+  res.json({ ...imp, summary: JSON.parse(imp.summary || "{}"), rows });
+});
+app.post("/api/recon/:id/apply", requireAuth, modGate("ops", "edit"), (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const imp = db.prepare("SELECT * FROM recon_imports WHERE id=? AND workspace_id=?").get(req.params.id, ws) as any;
+  if (!imp) return res.status(404).json({ error: { code: "not_found" } });
+  const ids: string[] = Array.isArray(req.body?.row_ids) ? req.body.row_ids.map(String) : [];
+  const applied: string[] = []; const failed: any[] = [];
+  for (const id of ids) {
+    const row = db.prepare("SELECT * FROM recon_rows WHERE id=? AND import_id=? AND applied=0").get(id, imp.id) as any;
+    if (!row) { failed.push({ id, error: "not found or already applied" }); continue; }
+    if (row.bucket !== "matched") { failed.push({ id, error: "only matched rows can be applied — conflicting and no-source rows are the exception list" }); continue; }
+    try { const line = applyReconRow(ws, req.user.id, imp.kind, row); db.prepare("UPDATE recon_rows SET applied=1, applied_at=? WHERE id=?").run(now(), id); applied.push(line); }
+    catch (e: any) { failed.push({ id, error: e.message }); }
+  }
+  if (applied.length) db.prepare("UPDATE recon_imports SET status='applied' WHERE id=?").run(imp.id);
+  audit(ws, req.user.id, "recon.apply", "recon_import", imp.id, { applied: applied.length, failed: failed.length });
+  res.json({ applied, failed });
+});
+app.get("/api/integrity", requireAuth, modGate("ops"), (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const scan = scanIntegrity(ws);
+  const digest = db.prepare("SELECT * FROM integrity_digests WHERE workspace_id=? ORDER BY created_at DESC").get(ws) as any;
+  const wsr = db.prepare("SELECT wo_photo_rule FROM workspaces WHERE id=?").get(ws) as any;
+  res.json({ ...scan, checks: INTEGRITY_CHECKS, digest: digest ? { ...digest, counts: JSON.parse(digest.counts || "{}"), trend: JSON.parse(digest.trend || "{}") } : null, photo_rule: wsr?.wo_photo_rule || "after" });
+});
+app.post("/api/integrity/scan", requireAuth, modGate("ops"), (req: any, res) => { const r = recordScan(req.user.workspace_id); res.json({ ok: true, total: r.total, score: r.score }); });
+app.post("/api/integrity/photo-rule", requireAuth, (req: any, res) => {
+  if (!["OWNER", "OPS_ADMIN"].includes(req.user.role)) return res.status(403).json({ error: { code: "forbidden" } });
+  const rule = String(req.body?.rule || "");
+  if (!["before", "after", "both", "none"].includes(rule)) return res.status(422).json({ error: { code: "bad_rule" } });
+  db.prepare("UPDATE workspaces SET wo_photo_rule=? WHERE id=?").run(rule, req.user.workspace_id);
+  audit(req.user.workspace_id, req.user.id, "wo.photo_rule", "workspace", req.user.workspace_id, { rule });
+  res.json({ ok: true, rule });
+});
+app.post("/api/integrity/fix", requireAuth, modGate("ops", "edit"), (req: any, res) => {
+  const ws = req.user.workspace_id; const b = req.body || {}; const check = Number(b.check);
+  if (check === 3 && b.job_id) {
+    const j = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(String(b.job_id), ws) as any;
+    if (!j) return res.status(404).json({ error: { code: "not_found" } });
+    const d = derivedStage(ws, j);
+    if (d.rank <= (STAGE_RANK[j.stage] ?? 0)) return res.status(422).json({ error: { code: "no_drift", message: "The facts no longer put this project ahead of its stage." } });
+    db.prepare("UPDATE jobs SET stage=?, stage_changed_at=?, updated_at=? WHERE id=?").run(d.stage, now(), now(), j.id);
+    logEvent(ws, j.lead_id, req.user.id, "job_stage", j.stage, d.stage, { auto: "integrity_fix" });
+    audit(ws, req.user.id, "integrity.fix_stage", "job", j.id, { from: j.stage, to: d.stage });
+    return res.json({ ok: true, stage: d.stage });
+  }
+  if (check === 2 && b.job_id) {
+    const j = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(String(b.job_id), ws) as any;
+    if (!j) return res.status(404).json({ error: { code: "not_found" } });
+    const rd = closeReadiness(ws, j);
+    if (!rd.ready) return res.status(422).json({ error: { code: "not_ready", message: "Close-readiness is not fully met — open the project to see what remains.", conditions: rd.conditions } });
+    db.prepare("UPDATE jobs SET stage='CLOSED', stage_changed_at=?, updated_at=? WHERE id=?").run(now(), now(), j.id);
+    logEvent(ws, j.lead_id, req.user.id, "job_stage", j.stage, "CLOSED", { auto: "integrity_fix" });
+    audit(ws, req.user.id, "integrity.fix_close", "job", j.id, {});
+    return res.json({ ok: true, stage: "CLOSED" });
+  }
+  if (check === 5 && b.proposal_id) {
+    const p = db.prepare("SELECT * FROM proposals WHERE id=? AND workspace_id=?").get(String(b.proposal_id), ws) as any;
+    if (!p) return res.status(404).json({ error: { code: "not_found" } });
+    db.prepare("UPDATE proposals SET status='expired' WHERE id=?").run(p.id);
+    audit(ws, req.user.id, "integrity.fix_expire", "proposal", p.id, {});
+    return res.json({ ok: true });
+  }
+  return res.status(422).json({ error: { code: "no_auto_fix", message: "This one needs a human — open the record and resolve the underlying fact; the hit clears itself." } });
+});
 app.get("/api/proposals/aging", requireAuth, (req: any, res) => {
   const ws = req.user.workspace_id;
   const rows = db.prepare("SELECT p.id, p.total, p.sent_at, p.created_at, p.expires_at, p.status FROM proposals p WHERE p.workspace_id=? AND p.status IN ('sent','expired')").all(ws) as any[];

@@ -11,6 +11,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS work_orders (
 try { db.exec("ALTER TABLE work_orders ADD COLUMN est_hours REAL"); } catch { /* exists */ }
 try { db.exec("ALTER TABLE work_orders ADD COLUMN percent_complete INTEGER DEFAULT 0"); } catch { /* exists */ }
 try { db.exec("ALTER TABLE work_orders ADD COLUMN depends_on_id TEXT"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE work_orders ADD COLUMN photo_rule TEXT"); } catch { /* exists */ }
 db.exec(`CREATE TABLE IF NOT EXISTS wo_time_entries (
   id TEXT PRIMARY KEY, workspace_id TEXT, work_order_id TEXT, user_id TEXT, worker_id TEXT,
   labor_class_id TEXT, rate REAL DEFAULT 0, hours REAL, work_date TEXT, note TEXT,
@@ -107,4 +108,20 @@ export function ensureWOTemplates(ws: string): any[] {
   const id = uid("wotpl");
   db.prepare("INSERT INTO wo_templates (id,workspace_id,name,items,active,created_at,updated_at) VALUES (?,?,?,?,1,?,?)").run(id, ws, "Standard project split", JSON.stringify(WO_TEMPLATE_SEED), now(), now());
   return db.prepare("SELECT * FROM wo_templates WHERE workspace_id=? AND active=1 ORDER BY created_at").all(ws) as any[];
+}
+
+// v120 (S5): photo evidence gate. The required set comes from the WO's own
+// photo_rule, else the workspace default (workspaces.wo_photo_rule, default
+// 'after'). Untagged legacy photos count toward 'after' so history never
+// blocks retroactively. Photos are attachments entity_type='work_order'
+// with tag 'before' | 'after'.
+export function photoGateForWO(workspaceId: string, wo: any) {
+  const wsr = db.prepare("SELECT wo_photo_rule FROM workspaces WHERE id=?").get(workspaceId) as any;
+  const rule = String(wo.photo_rule || wsr?.wo_photo_rule || "after");
+  const photos = db.prepare("SELECT id, name, tag, created_at FROM attachments WHERE workspace_id=? AND entity_type='work_order' AND entity_id=? AND mime LIKE 'image/%' ORDER BY created_at").all(workspaceId, wo.id) as any[];
+  const before = photos.filter(p => p.tag === "before").length;
+  const after = photos.filter(p => p.tag === "after" || !p.tag).length;
+  const required: string[] = rule === "none" ? [] : rule === "both" ? ["before", "after"] : ["before", "after"].includes(rule) ? [rule] : ["after"];
+  const missing = required.filter(k => (k === "before" ? before : after) === 0);
+  return { rule, required, missing, blocked: missing.length > 0, before, after, photos };
 }

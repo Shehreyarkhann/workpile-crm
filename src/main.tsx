@@ -4171,10 +4171,10 @@ function JobWorkOrders({ jobId, users }: any) {
       body = { ...body, force: true };
     }
     try { await api("/api/work-orders/" + id, { method: "PATCH", body }); load(); if (openId === id) setDetail(await api("/api/work-orders/" + id)); }
-    catch (e: any) { setMsg(body.status === "completed" ? "Completion blocked — this work order has open or failed inspections, or unfinished checklist items. Open it to see what is outstanding." : e.message); }
+    catch (e: any) { setMsg(body.status === "completed" ? (String(e.message || "").includes("photo") ? e.message : "Completion blocked — this work order has open or failed inspections, unfinished checklist items, or missing required photos. Open it to see what is outstanding.") : e.message); }
   };
   const create = async () => { if (!form.title.trim()) return setMsg("Give the work order a title"); try { const wo = await api("/api/jobs/" + jobId + "/work-orders", { method: "POST", body: { ...form, scheduled_start: form.scheduled_start ? new Date(form.scheduled_start).toISOString() : null, scheduled_end: form.scheduled_end ? new Date(form.scheduled_end).toISOString() : null } }); setCreating(false); setForm({ title: "", description: "", pm_id: "", scheduled_start: "", scheduled_end: "", location: "" }); load(); setMsg(""); if (wo?.id) openWO(wo.id); } catch (e: any) { setMsg(e.message); } };
-  const upload = (woId: string, f: File) => { const r = new FileReader(); r.onload = async () => { try { const b64 = String(r.result || "").split(",")[1] || ""; await api("/api/attachments", { method: "POST", body: { entity_type: "work_order", entity_id: woId, name: f.name, mime: f.type || "application/octet-stream", data_base64: b64 } }); setDetail(await api("/api/work-orders/" + woId)); load(); } catch (e: any) { setMsg(e.message); } }; r.readAsDataURL(f); };
+  const upload = (woId: string, f: File, tag?: string) => { const r = new FileReader(); r.onload = async () => { try { const b64 = String(r.result || "").split(",")[1] || ""; await api("/api/attachments", { method: "POST", body: { entity_type: "work_order", entity_id: woId, name: f.name, mime: f.type || "application/octet-stream", data_base64: b64, ...(tag ? { tag } : {}) } }); setDetail(await api("/api/work-orders/" + woId)); load(); } catch (e: any) { setMsg(e.message); } }; r.readAsDataURL(f); };
   const woStatusPill = (st: string) => ({ planned: ["#F1F5F2", "#475569"], scheduled: ["#E0EAFF", "#1D4ED8"], in_progress: ["#E7F6EC", "#0E5C3A"], on_hold: ["#FEF3C7", "#B45309"], completed: ["#0E5C3A", "#FFFFFF"], cancelled: ["#F1F5F2", "#94A3B8"] } as any)[st] || ["#F1F5F2", "#475569"];
   const openDetail = detail && openId ? detail : null;
   return <div>
@@ -4258,8 +4258,16 @@ function JobWorkOrders({ jobId, users }: any) {
               <select value={crewPick.worker_id} onChange={e => setCrewPick({ worker_id: e.target.value, user_id: "" })} style={{ minHeight: 44 }}><option value="">Roster worker…</option>{workers.map((w: any) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
               <button className="cx-openbtn ghost" onClick={async () => { if (!crewPick.user_id && !crewPick.worker_id) return; await api(`/api/work-orders/${openDetail.id}/crew`, { method: "POST", body: crewPick }); setCrewPick({ user_id: "", worker_id: "" }); setDetail(await api("/api/work-orders/" + openDetail.id)); }}>Add</button>
             </div>
+            {openDetail.photo_gate && openDetail.photo_gate.rule !== "none" && <div style={{ marginTop: 16, padding: "10px 12px", borderRadius: 10, background: openDetail.photo_gate.blocked ? "#FFFBEB" : "#E7F6EC", border: `1px solid ${openDetail.photo_gate.blocked ? "#F59E0B" : "#BFE3CC"}` }}>
+              <b style={{ fontSize: 13 }}>📷 Photo evidence — {openDetail.photo_gate.rule === "both" ? "before + after required" : openDetail.photo_gate.rule + " photo required"}</b>
+              <div className="muted" style={{ fontSize: 12.5, marginTop: 3 }}>{openDetail.photo_gate.blocked ? `Missing: ${openDetail.photo_gate.missing.join(" and ")} — completion is blocked until ${openDetail.photo_gate.missing.length > 1 ? "they are" : "it is"} uploaded (an owner can override with a reason).` : `On file: ${openDetail.photo_gate.before} before · ${openDetail.photo_gate.after} after.`}</div>
+              <div className="rowflex" style={{ gap: 6, marginTop: 8 }}>
+                <label className="cx-photobtn">📷 Before photo<input type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(openDetail.id, f, "before"); e.target.value = ""; }} /></label>
+                <label className="cx-photobtn">📷 After photo<input type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(openDetail.id, f, "after"); e.target.value = ""; }} /></label>
+              </div>
+            </div>}
             <b style={{ fontSize: 13.5, display: "block", marginTop: 18 }}>📷 Photos & files ({(openDetail.files || []).length})</b>
-            {(openDetail.files || []).map((f: any) => <div key={f.id} className="rowflex" style={{ fontSize: 13, padding: "5px 0", borderBottom: "1px solid #EDF1EE" }}><span style={{ flex: 1 }}>{f.name}</span><a href={`/api/attachments/${f.id}/download`}>Download</a></div>)}
+            {(openDetail.files || []).map((f: any) => { const isImg = String(f.mime || "").startsWith("image/"); const late = isImg && openDetail.completed_at && f.created_at ? Math.floor((new Date(f.created_at).getTime() - new Date(openDetail.completed_at).getTime()) / 86400000) : 0; return <div key={f.id} className="rowflex" style={{ fontSize: 13, padding: "5px 0", borderBottom: "1px solid #EDF1EE" }}><span style={{ flex: 1 }}>{f.name}{isImg && <span className="muted" style={{ fontSize: 12 }}> · {f.tag ? f.tag + " · " : ""}uploaded {String(f.created_at || "").slice(0, 10)}{openDetail.status === "completed" && openDetail.completed_at ? (late > 0 ? ` · ${late}d after completion` : " · same day as completion") : ""}</span>}</span><a href={`/api/attachments/${f.id}/download`}>Download</a></div>; })}
             <label className="cx-photobtn" style={{ marginTop: 10 }}>+ Upload file<input type="file" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(openDetail.id, f); e.target.value = ""; }} /></label>
           </div>}
         </div>
@@ -5136,6 +5144,80 @@ function AgentPanel({ close, focusId }: any) {
   </div>);
 }
 
+// ---------- v120: Integrity Center (S4 + S5 config + S6) ----------
+function IntegrityCenter({ openJob, openLead }: any) {
+  const [d, setD] = useState<any>(null); const [msg, setMsg] = useState("");
+  const [kind, setKind] = useState("payments"); const [csv, setCsv] = useState("");
+  const [imp, setImp] = useState<any>(null); const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const load = () => { api("/api/integrity").then(setD).catch(() => {}); };
+  useEffect(load, []);
+  const fix = async (h: any) => { try { await api("/api/integrity/fix", { method: "POST", body: { check: h.check, job_id: h.job_id, proposal_id: h.proposal_id } }); setMsg("Fixed — the record now matches its facts."); load(); } catch (e: any) { setMsg(e.message); } };
+  const doImport = async () => { if (!csv.trim()) return setMsg("Paste a CSV (or choose a file) first."); try { const r = await api("/api/recon/import", { method: "POST", body: { kind, csv, filename: "import.csv" } }); const full = await api("/api/recon/" + r.id); setImp(full); const pk: Record<string, boolean> = {}; for (const row of full.rows || []) if (row.bucket === "matched") pk[row.id] = true; setPicked(pk); setMsg(`Imported — ${r.summary.matched} matched · ${r.summary.conflicting} conflicting · ${r.summary.no_source} no source.`); load(); } catch (e: any) { setMsg(e.message); } };
+  const apply = async () => { const ids = Object.keys(picked).filter(k => picked[k]); if (!ids.length) return setMsg("No matched rows selected."); try { const r = await api(`/api/recon/${imp.id}/apply`, { method: "POST", body: { row_ids: ids } }); setMsg(`Applied ${r.applied.length} row(s).${r.failed.length ? " " + r.failed.length + " could not be applied." : ""} ` + r.applied.join(" · ")); setImp(await api("/api/recon/" + imp.id)); load(); } catch (e: any) { setMsg(e.message); } };
+  if (!d) return <div><h2 className="pt">🛡 Integrity Center</h2><p className="sub">Scanning…</p></div>;
+  const groups: Record<string, any[]> = {};
+  for (const h of d.hits || []) (groups[h.label] = groups[h.label] || []).push(h);
+  const dig = d.digest;
+  const bucketCol = (name: string, color: string, rows: any[]) => <div style={{ flex: 1, minWidth: 240 }}>
+    <b style={{ fontSize: 13.5, color }}>{name} ({rows.length})</b>
+    {rows.map((r: any) => <div key={r.id} style={{ padding: "8px 0", borderBottom: "1px solid var(--line)", fontSize: 12.5 }}>
+      {name === "Matched" && !r.applied && <label style={{ display: "block", marginBottom: 3 }}><input type="checkbox" checked={!!picked[r.id]} onChange={e => setPicked({ ...picked, [r.id]: e.target.checked })} /> Apply</label>}
+      {r.applied ? <span className="tinyBadge" style={{ background: "#E7F6EC", color: "#0E5C3A" }}>applied</span> : null}
+      <div><b>{r.raw?.project_no || r.raw?.customer || "Row"}</b>{r.raw?.amount ? ` · ${r.raw.amount}` : ""}{r.raw?.reference ? ` · #${r.raw.reference}` : ""}</div>
+      <div className="muted">{r.reason}</div>
+    </div>)}
+    {rows.length === 0 && <p className="muted" style={{ fontSize: 12.5 }}>None.</p>}
+  </div>;
+  return <div>
+    <div className="rowflex" style={{ justifyContent: "space-between" }}><h2 className="pt">🛡 Integrity Center</h2><button className="btn ghost small" onClick={async () => { await api("/api/integrity/scan", { method: "POST", body: {} }); load(); }}>Scan now</button></div>
+    <p className="sub">Drift is scanned, not remembered — every item below is a place where the records disagree with the facts. Fix the fact and the item clears itself.</p>
+    {msg && <p className="ok" style={{ marginBottom: 10 }}>{msg}</p>}
+    <div className="rowflex" style={{ gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
+      <div className="card" style={{ padding: 14, minWidth: 170 }}><div className="muted" style={{ fontSize: 12 }}>Open items</div><b style={{ fontSize: 26 }}>{d.total}</b></div>
+      <div className="card" style={{ padding: 14, minWidth: 170 }}><div className="muted" style={{ fontSize: 12 }}>Records checked</div><b style={{ fontSize: 26 }}>{d.checked}</b></div>
+      <div className="card" style={{ padding: 14, minWidth: 220, flex: 1 }}><div className="muted" style={{ fontSize: 12 }}>Photo evidence rule (work orders)</div>
+        <select value={d.photo_rule} onChange={async e => { try { await api("/api/integrity/photo-rule", { method: "POST", body: { rule: e.target.value } }); load(); } catch (err: any) { setMsg(err.message); } }} style={{ marginTop: 4 }}>
+          <option value="after">After photos required</option><option value="before">Before photos required</option><option value="both">Before + after required</option><option value="none">No photo requirement</option>
+        </select></div>
+    </div>
+    {dig && <div className="card" style={{ padding: 14, marginBottom: 14 }}><b style={{ fontSize: 14 }}>Weekly digest — week of {dig.week_of}</b>
+      <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>Integrity score <b style={{ color: "var(--ink)" }}>{dig.score}%</b> · {dig.total_hits} open item(s) · oldest {dig.oldest_days}d.{Object.entries(dig.trend || {}).filter(([, v]: any) => v !== 0).length ? " Trend vs last week: " + Object.entries(dig.trend).filter(([, v]: any) => v !== 0).map(([k, v]: any) => `${k.replaceAll("_", " ")} ${v > 0 ? "+" : ""}${v}`).join(" · ") : " No change vs last week."}</div>
+      <div className="rowflex" style={{ gap: 6, flexWrap: "wrap", marginTop: 8 }}>{Object.entries(dig.counts || {}).map(([k, v]: any) => <span key={k} className="tinyBadge" style={{ background: "#F1F5F2", color: "#374151" }}>{k.replaceAll("_", " ")}: {v}</span>)}</div>
+    </div>}
+    {Object.keys(groups).length === 0 && <div className="card" style={{ padding: 18, textAlign: "center" }}><b>✓ Nothing drifting.</b><p className="muted" style={{ margin: "4px 0 0" }}>Every record agrees with its facts right now.</p></div>}
+    {Object.entries(groups).map(([label, hs]) => <div key={label} style={{ marginBottom: 16 }}>
+      <b style={{ fontSize: 14.5 }}>{label} ({hs.length})</b>
+      {hs.map((h: any) => <div key={h.id} className="card" style={{ padding: 12, marginTop: 8 }}>
+        <div className="rowflex" style={{ justifyContent: "space-between", gap: 10 }}><b style={{ fontSize: 13.5, flex: 1 }}>{h.title}</b>
+          <span className="rowflex" style={{ gap: 6 }}>
+            {h.fix && <button className="btn small" onClick={() => fix(h)}>{h.fix === "close_job" ? "Close it" : h.fix === "advance_stage" ? "Advance stage" : "Expire it"}</button>}
+            {h.job_id && <button className="btn ghost small" onClick={() => openJob(h.job_id)}>Open project</button>}
+            {!h.job_id && h.lead_id && <button className="btn ghost small" onClick={() => openLead(h.lead_id)}>Open lead</button>}
+          </span></div>
+        <div className="muted" style={{ fontSize: 12.5, marginTop: 3 }}>{h.evidence}</div>
+      </div>)}
+    </div>)}
+    <div className="card" style={{ padding: 14, marginTop: 20 }}>
+      <b style={{ fontSize: 14.5 }}>Reconcile outside money & invoices</b>
+      <p className="muted" style={{ fontSize: 12.5, margin: "4px 0 10px" }}>Import a CSV from your accounting system or legacy tracker. Rows match by project number, then customer + amount; fuzzy name matches are review-only and never applied. Columns: project_no, customer, amount, date, reference, method (invoices also: number, status).</p>
+      <div className="rowflex" style={{ gap: 8, flexWrap: "wrap" }}>
+        <select value={kind} onChange={e => setKind(e.target.value)} style={{ width: "auto" }}><option value="payments">Payments CSV</option><option value="invoices">Invoices CSV</option></select>
+        <label className="btn ghost small" style={{ cursor: "pointer" }}>Choose CSV file<input type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) f.text().then(setCsv); e.target.value = ""; }} /></label>
+        <button className="btn small" onClick={doImport}>Import & match</button>
+      </div>
+      <textarea value={csv} onChange={e => setCsv(e.target.value)} rows={4} placeholder={"project_no,customer,amount,date,reference,method\nP26-0001-00,Harbor Point HOA,1200,2026-11-20,1042,check"} style={{ marginTop: 10, fontFamily: "monospace", fontSize: 12.5 }} />
+      {imp && <div>
+        <div className="rowflex" style={{ gap: 18, flexWrap: "wrap", marginTop: 14, alignItems: "flex-start" }}>
+          {bucketCol("Matched", "#0E5C3A", (imp.rows || []).filter((r: any) => r.bucket === "matched"))}
+          {bucketCol("Conflicting", "#B45309", (imp.rows || []).filter((r: any) => r.bucket === "conflicting"))}
+          {bucketCol("No source", "#991B1B", (imp.rows || []).filter((r: any) => r.bucket === "no_source"))}
+        </div>
+        {(imp.rows || []).some((r: any) => r.bucket === "matched" && !r.applied) && <button className="btn" style={{ marginTop: 12 }} onClick={apply}>Apply selected matched rows</button>}
+      </div>}
+    </div>
+  </div>;
+}
+
 function App() {
   useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key !== "Escape") return; const wraps = document.querySelectorAll(".modalWrap"); const last = wraps[wraps.length - 1] as HTMLElement | undefined; if (!last) return; const btns = Array.from(last.querySelectorAll("button")); const closer = btns.find(b => (b.textContent || "").includes("✕")); if (closer) (closer as HTMLButtonElement).click(); }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
   const [user, setUser] = useState<any>(null); const [login, setLogin] = useState({ email: "", password: "" }); const [err, setErr] = useState("");
@@ -5185,8 +5267,8 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
   useEffect(() => { if (!openMenu) return; const close = () => setOpenMenu(""); const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); }; window.addEventListener("scroll", close, true); window.addEventListener("resize", close); window.addEventListener("keydown", key); return () => { window.removeEventListener("scroll", close, true); window.removeEventListener("resize", close); window.removeEventListener("keydown", key); }; }, [openMenu ]);
   const go = (n: Nav) => setNav(n);
   if (!user) return <Landing onAuth={(u: any) => { setUser(u); }} />;
-  const APPS: Record<string, string[]> = { sales: ["queue", "myday", "dashboard", "pulse", "leads", "proposals", "projects", "customers", "campaigns", "planner", "library", "reports", "approvals", "ai", "inbox"], ops: ["queue", "projects", "ops", "planner", "leads", "proposals", "inbox", "library", "handoffs", "imports", "demand"], marketing: ["dashboard", "campaigns", "leads", "customers", "proposals", "imports", "demand", "reports", "library"] };
-  const VIEW_MODULE: Record<string, string> = { copilot: "automations", dashboard: "home", home: "home", queue: "queue", myday: "myday", inbox: "inbox", tasks: "tasks", calendar: "schedule", leads: "leads", customers: "customers", people: "customers", proposals: "proposals", approvals: "approvals", jobs: "jobs", projects: "jobs", schedule: "schedule", ops: "ops", campaigns: "campaigns", opportunities: "opportunities", demand: "demand", pulse: "pulse", handoffs: "handoffs", library: "library", notes: "library", files: "library", imports: "import", import: "import", reports: "reports", ai: "automations", automations: "automations", settings: "settings" };
+  const APPS: Record<string, string[]> = { sales: ["queue", "myday", "dashboard", "pulse", "leads", "proposals", "projects", "customers", "campaigns", "planner", "library", "reports", "approvals", "ai", "inbox"], ops: ["queue", "projects", "ops", "integrity", "planner", "leads", "proposals", "inbox", "library", "handoffs", "imports", "demand"], marketing: ["dashboard", "campaigns", "leads", "customers", "proposals", "imports", "demand", "reports", "library"] };
+  const VIEW_MODULE: Record<string, string> = { copilot: "automations", dashboard: "home", home: "home", queue: "queue", myday: "myday", inbox: "inbox", tasks: "tasks", calendar: "schedule", leads: "leads", customers: "customers", people: "customers", proposals: "proposals", approvals: "approvals", jobs: "jobs", projects: "jobs", schedule: "schedule", ops: "ops", integrity: "ops", campaigns: "campaigns", opportunities: "opportunities", demand: "demand", pulse: "pulse", handoffs: "handoffs", library: "library", notes: "library", files: "library", imports: "import", import: "import", reports: "reports", ai: "automations", automations: "automations", settings: "settings" };
   const modLvl = (v: string) => { const mods = user?.permissions?.modules || {}; if (v === "planner") { const t = mods.tasks ?? "edit", s = mods.schedule ?? "edit"; return (t === "none" && s === "none") ? "none" : (t === "edit" || s === "edit") ? "edit" : "view"; } const mod = VIEW_MODULE[v]; if (!mod) return "edit"; return (mods[mod] ?? "edit") as string; };
   const viewOK = modLvl(nav.view) !== "none" || ["settings", "billing", "admin"].includes(nav.view);
   const inApp = (v: string) => (appMode === "all" || (APPS[appMode] || []).includes(v) || ["settings", "billing", "admin"].includes(v)) && modLvl(v) !== "none";
@@ -5201,7 +5283,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
   const NAV_MODEL: any[] = [
     { id: "work", label: "Work", items: [{ v: "dashboard", short: "🏠", label: "Home" }, { v: "queue", short: "🗂", label: "Work Queue" }, { v: "myday", short: "☀️", label: "My Day" }, { v: "inbox", short: "💬", label: "Inbox" }, { v: "planner", short: "✅", label: "Tasks", tab: "tasks" }] },
     { id: "pipe", label: "Pipeline", items: [{ v: "leads", short: "🎯", label: "Leads" }, { v: "customers", short: "👥", label: "Customers" }, { v: "proposals", short: "📄", label: "Proposals" }, { v: "approvals", short: "🖊", label: "Approvals", cnt: pending || undefined }, { v: "opportunities", short: "💼", label: "Opportunities" }] },
-    { id: "ops", label: "Operations", items: [{ v: "projects", short: "🔧", label: "Projects" }, { v: "planner", short: "🗓", label: "Schedule", tab: "calendar" }, { v: "ops", short: "🖥", label: "Ops Console" }] },
+    { id: "ops", label: "Operations", items: [{ v: "projects", short: "🔧", label: "Projects" }, { v: "planner", short: "🗓", label: "Schedule", tab: "calendar" }, { v: "ops", short: "🖥", label: "Ops Console" }, { v: "integrity", short: "🛡", label: "Integrity Center" }] },
     { id: "growth", label: "Growth", items: [{ v: "campaigns", short: "📣", label: "Campaigns" }, { v: "demand", short: "🔍", label: "Demand Gap" }, { v: "pulse", short: "📊", label: "Pulse" }, { v: "handoffs", short: "🤝", label: "Handoffs" }, { v: "library", short: "📚", label: "Library" }, { v: "imports", short: "📥", label: "Import CSV" }] },
     { id: "insights", label: "Insights", items: [{ v: "reports", short: "📈", label: "Reports" }] },
     { id: "system", label: "System", items: [{ v: "copilot", short: "✦", label: "Copilot" }, { v: "ai", short: "🤖", label: "Automations" }, { v: "settings", short: "⚙️", label: "Settings" }, ...(user.is_platform_admin ? [{ v: "admin", short: "🛡", label: "Platform Admin" }] : [])] },
@@ -5230,7 +5312,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
         <NavB v="leads" short="🎯">Leads</NavB><NavB v="customers" short="👥">Customers</NavB><NavB v="proposals" short="📄">Proposals</NavB><NavB v="approvals" short="🖊" cnt={pending || undefined}>Approvals</NavB><NavB v="opportunities" short="💼">Opportunities</NavB>
       </NavGroup>
       <NavGroup id="ops" label="OPERATIONS">
-        <NavB v="projects" short="🔧">Projects</NavB><NavB v="planner" short="🗓" onGo={() => { go({ view: "planner" }); (window as any).wpGoTab?.("planner", "calendar"); }}>Schedule</NavB><NavB v="ops" short="🖥">Ops Console</NavB>
+        <NavB v="projects" short="🔧">Projects</NavB><NavB v="planner" short="🗓" onGo={() => { go({ view: "planner" }); (window as any).wpGoTab?.("planner", "calendar"); }}>Schedule</NavB><NavB v="ops" short="🖥">Ops Console</NavB><NavB v="integrity" short="🛡">Integrity Center</NavB>
       </NavGroup>
       <NavGroup id="growth" label="GROWTH">
         <NavB v="campaigns" short="📣">Campaigns</NavB><NavB v="demand" short="🔍">Demand Gap</NavB><NavB v="pulse" short="📊">Pulse</NavB><NavB v="handoffs" short="🤝">Handoffs</NavB><NavB v="library" short="📚">Library</NavB><NavB v="imports" short="📥">Import CSV</NavB>
@@ -5282,6 +5364,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
       {nav.view === "demand" && viewOK && <Demand openLead={openLead} />}
       {nav.view === "handoffs" && viewOK && <Handoffs />}
       {nav.view === "ops" && viewOK && <Ops />}
+      {nav.view === "integrity" && viewOK && <IntegrityCenter openJob={(id: string) => setJobOpen(id)} openLead={openLead} />}
       {nav.view === "settings" && viewOK && <Settings users={users} setUsers={setUsers} priceBook={priceBook} setPriceBook={setPriceBook} onJump={(v: string) => go({ view: v as any })} me={user} />}
       {nav.view === "billing" && viewOK && <Billing />}
       {nav.view === "admin" && viewOK && <Admin />}
