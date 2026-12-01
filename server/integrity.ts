@@ -6,6 +6,7 @@
 import { db, now, uid } from "./db.ts";
 import { closeReadiness, derivedStage, stageDrift, unallocatedPayments } from "./readiness.ts";
 import { photoGateForWO } from "./work-orders.ts";
+import { jobVariance } from "./variance.ts";
 
 export const INTEGRITY_CHECKS: Record<number, { key: string; label: string }> = {
   1: { key: "signed_no_project", label: "Signed proposal, no project" },
@@ -15,6 +16,7 @@ export const INTEGRITY_CHECKS: Record<number, { key: string; label: string }> = 
   5: { key: "sent_past_validity", label: "Sent quote past validity, unexpired" },
   6: { key: "sent_90_no_decision", label: "Sent quote 90+ days, no decision" },
   7: { key: "wo_photos_missing", label: "Work order completed, photos missing" },
+  8: { key: "invoiced_over_contract", label: "Invoiced beyond the revised contract" },
   9: { key: "invoice_unpaid_no_followup", label: "Invoice 30+ days unpaid, no follow-up" },
   10: { key: "docs_missing_late_stage", label: "Required document missing at/past work completed" },
   11: { key: "lead_active_proposal_signed", label: "Lead still active, proposal signed" },
@@ -55,6 +57,11 @@ export function scanIntegrity(ws: string) {
       const miss = (db.prepare("SELECT COUNT(*) c FROM documents WHERE workspace_id=? AND (job_id=? OR lead_id=?) AND required=1 AND status<>'received'").get(ws, j.id, j.lead_id) as any).c;
       if (miss > 0) push(10, { job_id: j.id, lead_id: j.lead_id, title: `Required paperwork missing — ${nm.customer}`, evidence: `${j.project_no || "Project"} · ${nm.service}: ${miss} required document(s) outstanding at stage ${j.stage.replaceAll("_", " ").toLowerCase()}.`, age_days: days(j.stage_changed_at || j.updated_at), target: "job" });
     }
+  }
+  // 8 — invoiced beyond the revised contract, no approved CO behind it (S7)
+  for (const j of db.prepare("SELECT * FROM jobs WHERE workspace_id=? AND stage<>'CANCELLED'").all(ws) as any[]) {
+    const v = jobVariance(ws, j);
+    if (v.over_invoiced) { const nm = jobName(j); push(8, { job_id: j.id, lead_id: j.lead_id, title: `Invoiced beyond contract — ${nm.customer}`, evidence: `${j.project_no || "Project"} · ${nm.service}: invoiced ${money(v.over_invoiced.invoiced_net)} before tax against a revised contract of ${money(v.over_invoiced.revised)} — ${money(v.over_invoiced.over_by)} over, with no approved change order covering it. Approve a change order, void the excess, or record a variance note on the project.`, age_days: days(j.updated_at), target: "job" }); }
   }
   // 5 — sent proposal past validity, unexpired
   for (const p of db.prepare("SELECT * FROM proposals WHERE workspace_id=? AND status='sent' AND expires_at IS NOT NULL AND expires_at<?").all(ws, now()) as any[]) {

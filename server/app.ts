@@ -14,6 +14,7 @@ import { ensureInspTemplates, createInspection, decorateInsp, inspProgress, insp
 import { closeReadiness, derivedStage, stageDrift, STAGE_RANK } from "./readiness.ts";
 import { scanIntegrity, recordScan, INTEGRITY_CHECKS } from "./integrity.ts";
 import { parseReconCsv, matchReconRow, applyReconRow } from "./recon.ts";
+import { jobVariance } from "./variance.ts";
 import { ensureReportTemplates, listReportTemplates, buildReportContext, renderReportHtml, generateReport, listReports, sampleReportContext } from "./reports.ts";
 import { jobMoney, estLineCost } from "./money.ts";
 import { storageGet } from "./storage.ts";
@@ -1907,7 +1908,7 @@ app.get("/api/jobs/:id", requireAuth, (req: any, res) => {
   const emails = db.prepare("SELECT id, from_name, from_email, subject, body, status, created_at FROM inbox_items WHERE workspace_id=? AND lead_id=? ORDER BY created_at DESC LIMIT 20").all(req.user.workspace_id, j.lead_id);
   const depTakenTotal = (db.prepare("SELECT COALESCE(SUM(p.amount),0) v FROM payments p JOIN proposals pr ON pr.id=p.proposal_id WHERE p.workspace_id=? AND pr.lead_id=? AND p.status='paid' AND (p.kind='deposit' OR p.kind IS NULL)").get(req.user.workspace_id, j.lead_id) as any)?.v || 0;
   const depAppliedTotal = (db.prepare("SELECT COALESCE(SUM(p.amount),0) v FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE p.workspace_id=? AND i.lead_id=? AND p.kind='deposit_credit' AND p.status='applied'").get(req.user.workspace_id, j.lead_id) as any)?.v || 0;
-  res.json({ job: jobView(j), close_readiness: closeReadiness(req.user.workspace_id, j), derived_stage: derivedStage(req.user.workspace_id, j), money: (() => { const jm: any = jobMoney(req.user.workspace_id, j); if (!canSeeMargin(req.user)) { jm.margin = undefined; jm.margin_pct = undefined; jm.projected_margin = undefined; jm.projected_margin_pct = undefined; } return jm; })(), labor, schedule, documents, field_reports: reports, change_orders: changeOrders, invoices, deposits: { taken: Math.round(depTakenTotal * 100) / 100, applied: Math.round(depAppliedTotal * 100) / 100, available: depositsAvailable(req.user.workspace_id, j.lead_id) }, site_visits: siteVisits, emails, pending_approval: pendAppr || null, origin: originRow || { lead_id: j.lead_id } });
+  res.json({ job: jobView(j), close_readiness: closeReadiness(req.user.workspace_id, j), derived_stage: derivedStage(req.user.workspace_id, j), variance: jobVariance(req.user.workspace_id, j), money: (() => { const jm: any = jobMoney(req.user.workspace_id, j); if (!canSeeMargin(req.user)) { jm.margin = undefined; jm.margin_pct = undefined; jm.projected_margin = undefined; jm.projected_margin_pct = undefined; } return jm; })(), labor, schedule, documents, field_reports: reports, change_orders: changeOrders, invoices, deposits: { taken: Math.round(depTakenTotal * 100) / 100, applied: Math.round(depAppliedTotal * 100) / 100, available: depositsAvailable(req.user.workspace_id, j.lead_id) }, site_visits: siteVisits, emails, pending_approval: pendAppr || null, origin: originRow || { lead_id: j.lead_id } });
 });
 app.post("/api/jobs/:id/stage", requireAuth, (req: any, res) => {
   const j = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
@@ -1951,6 +1952,13 @@ app.patch("/api/jobs/:id", requireAuth, (req: any, res) => {
   if (!j) return res.status(404).json({ error: { code: "not_found" } });
   const b = req.body || {}; const sets: string[] = []; const vals: any[] = [];
   for (const k of ["scheduled_start", "scheduled_end", "invoice_status", "value", "sector", "requires_site_visit", "budget_cost", "tax_rate_id", "payment_plan", "invoice_variance_note", "special_instructions"]) if (b[k] !== undefined) { sets.push(`${k}=?`); vals.push(b[k]); }
+  // v121 (S7): a typed project value is a claim, not a fact — log every
+  // manual edit (old and new) on projects with no signed proposal. A later
+  // signed proposal supersedes the typed value in jobMoney, always.
+  if (b.value !== undefined && Number(b.value) !== Number(j.value || 0)) {
+    const signed = db.prepare("SELECT id FROM proposals WHERE workspace_id=? AND lead_id=? AND status='signed'").get(req.user.workspace_id, j.lead_id) as any;
+    if (!signed) audit(req.user.workspace_id, req.user.id, "job.value_edit", "job", j.id, { from: j.value || 0, to: Number(b.value) || 0 });
+  }
   if (sets.length) { db.prepare(`UPDATE jobs SET ${sets.join(",")}, updated_at=? WHERE id=?`).run(...vals, now(), j.id); }
   res.json(jobView(db.prepare("SELECT * FROM jobs WHERE id=?").get(j.id)));
 });
@@ -2612,7 +2620,7 @@ app.get("/api/queue", requireAuth, (req: any, res) => {
     const closeCarded = new Set(items.filter((i: any) => i.type === "ready_to_close").map((i: any) => i.job_id));
     const driftCarded = new Set(items.filter((i: any) => i.type === "stage_drift").map((i: any) => i.job_id));
     for (const h of scanIntegrity(ws).hits) {
-      if (![2, 3, 4, 7, 9, 13].includes(h.check)) continue;
+      if (![2, 3, 4, 7, 8, 9, 13].includes(h.check)) continue;
       if (h.check === 2 && closeCarded.has(h.job_id)) continue;
       if (h.check === 3 && driftCarded.has(h.job_id)) continue;
       items.push({ id: "q_int_" + h.id, type: "integrity", score: 57, title: h.title, subtitle: h.evidence, job_id: h.job_id || undefined, lead_id: h.lead_id || undefined, primary: { kind: h.job_id ? "open_job" : "open_lead", label: "Review" } });
@@ -2775,7 +2783,7 @@ app.post("/api/public/backlog-audit", (req: any, res) => { const rows = Array.is
 app.get("/audit", (_req: any, res) => { res.setHeader("Content-Type", "text/html"); res.send(AUDIT_PAGE); });
 app.get("/api/admin/activation", requireAuth, requirePlatformAdmin, (_req: any, res) => { const wss = db.prepare("SELECT id, name, plan, created_at FROM workspaces ORDER BY created_at").all() as any[]; const M = ["has_leads", "has_proposals", "has_decided_approval", "has_jobs", "has_won", "has_team"]; const rows = wss.map(w => { const c = (sql: string) => (db.prepare(sql).get(w.id) as any)?.c || 0; return { workspace: w.name, plan: w.plan, has_leads: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=?") > 0, has_proposals: c("SELECT COUNT(*) c FROM proposals WHERE workspace_id=?") > 0, has_decided_approval: c("SELECT COUNT(*) c FROM approvals WHERE workspace_id=? AND decision IS NOT NULL") > 0, has_jobs: c("SELECT COUNT(*) c FROM jobs WHERE workspace_id=?") > 0, has_won: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=? AND state='WON'") > 0, has_team: c("SELECT COUNT(*) c FROM users WHERE workspace_id=?") > 1 }; }); const summary: any = {}; for (const m of M) summary[m] = rows.length ? Math.round(1000 * rows.filter(r => (r as any)[m]).length / rows.length) / 10 : 0; res.json({ workspaces: rows, milestone_pct: summary }); });
 app.get("/api/metrics/periods", requireAuth, (req: any, res) => { const ws = req.user.workspace_id; const dow = (new Date().getUTCDay() + 6) % 7; const monday = new Date(Date.now() - dow * 86400000); monday.setUTCHours(0, 0, 0, 0); const thisStart = monday.toISOString(); const lastStart = new Date(monday.getTime() - 7 * 86400000).toISOString(); const win = (a: string, b: string | null) => { const c = (sql: string, ...p: any[]) => (db.prepare(sql).get(...p) as any)?.v || 0; const cond = (col: string) => b ? `${col}>=? AND ${col}<?` : `${col}>=?`; const args = b ? [ws, a, b] : [ws, a]; return { leads_created: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND ${cond("created_at")}`, ...args), proposals_sent: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND ${cond("sent_at")}`, ...args), proposals_live: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='live' AND ${cond("sent_at")}`, ...args), proposals_test_mode: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='test' AND ${cond("sent_at")}`, ...args), won: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND state='WON' AND ${cond("updated_at")}`, ...args), jobs_created: c(`SELECT COUNT(*) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args), signed_value: c(`SELECT COALESCE(SUM(value),0) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args) }; }; res.json({ this_week: win(thisStart, null), last_week: win(lastStart, thisStart), week_start: thisStart, note: "Event counts by timestamp in each window (Mon–Sun UTC). Won is counted when the lead entered WON (updated_at); signed value sums jobs created in the window." }); });
-export const APP_VERSION = "v120";
+export const APP_VERSION = "v121";
 app.get("/api/health/deep", (_req: any, res) => { let dbOk = true; try { db.prepare("SELECT 1").get(); } catch { dbOk = false; } res.json({ ok: dbOk, db: dbOk ? "ok" : "error", version: APP_VERSION, jobs: jobStats(), outbox_pending: outboxPending(), time: now() }); });
 app.get("/api/admin/platform", requireAuth, requirePlatformAdmin, (_req: any, res) => { res.json({ workspaces: (db.prepare("SELECT COUNT(*) c FROM workspaces").get() as any).c, users: (db.prepare("SELECT COUNT(*) c FROM users").get() as any).c, jobs: jobStats(), outbox_pending: outboxPending(), dead_jobs: db.prepare("SELECT id, kind, attempts, last_error, created_at FROM background_jobs WHERE status='dead' ORDER BY created_at DESC LIMIT 10").all(), dead_deliveries: (db.prepare("SELECT COUNT(*) c FROM outcome_deliveries WHERE last_status IN ('dead','dead_letter','failed') AND superseded_at IS NULL").get() as any).c }); });
 app.post("/api/admin/impersonate", requireAuth, requirePlatformAdmin, (req: any, res) => {
