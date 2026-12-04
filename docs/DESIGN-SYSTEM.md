@@ -47,5 +47,14 @@ Linear / Stripe Dashboard / Notion — quiet, dense, monochrome-first.
 ## Rollout
 - v122: foundation (tokens, sidebar, topbar, stat cards) + Projects
   (header, KPI strip, pipeline bar, table, board).
-- Next: Leads, Proposals, Work Queue, Home widgets, JobDetail — same
-  tokens, page by page, screenshots before/after each.
+- v123: Leads, Proposals, Work Queue, Home — one chip language, statuses
+  as dot + word, KPI tiles flattened, emoji chrome replaced by the icon
+  set across widgets and nav.
+- v124: Work Queue actions — quick + primary buttons locked to fixed
+  100px / 112px right-edge columns on every row; "Mine" renamed to
+  "Assign to me".
+- v125: JobDetail, Inbox, Planner + app-wide sweep — chain strip, tabs
+  and section headers de-emoji'd, calendar/inspection/agent-step icons
+  moved to the icon set, empty states plain.
+- Remaining: Settings detail pass, Automations tiles, Ops Console,
+  Reports — same tokens, page by page, screenshots before/after each.
