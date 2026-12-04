@@ -82,6 +82,11 @@ const ICO_PATHS: Record<string, any> = {
   bell: <><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></>,
   moon: <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />,
   clock: <><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></>,
+  pin: <><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></>,
+  square: <rect x="3" y="3" width="18" height="18" rx="3" />,
+  phone: <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" />,
+  x: <><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></>,
+  flag: <><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" /><line x1="4" y1="22" x2="4" y2="15" /></>,
 };
 function Ico({ n, s = 16 }: any) { return <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>{ICO_PATHS[n] || null}</svg>; }
 export const num = (n: any) => Number(n || 0).toLocaleString();
@@ -183,18 +188,18 @@ function FinancesStrip({ f, openLead }: any) {
   // then the two "owed to you" figures. Never blended, each one a real card
   // in the brand system, each opening its own records.
   const CARDS: [string, string, string, any, string][] = [
-    ["estimated_pipeline", "🎯", "Estimated pipeline", f.estimated_pipeline, "Step 1 · Estimate"],
-    ["proposal_value_outstanding", "📤", "Proposals out", f.proposal_value_outstanding, "Step 2 · Asked"],
-    ["approved_proposal_value", "✅", "Approved", f.approved_proposal_value, "Step 3 · Approved"],
-    ["signed_contract_value", "✍️", "Signed contracts", f.signed_contract_value, "Step 4 · Signed"],
-    ["invoiced_value", "🧾", "Invoiced", f.invoiced_value, "Step 5 · Billed"],
-    ["collected_cash", "💵", "Collected cash", f.collected_cash, "Step 6 · In hand"],
-    ["outstanding_receivables", "⏳", "Receivables open", f.outstanding_receivables, "Owed to you"],
-    ["overdue_receivables", "🔴", "Overdue", f.overdue_receivables, "Owed · late"],
+    ["estimated_pipeline", "target", "Estimated pipeline", f.estimated_pipeline, "Step 1 · Estimate"],
+    ["proposal_value_outstanding", "file", "Proposals out", f.proposal_value_outstanding, "Step 2 · Asked"],
+    ["approved_proposal_value", "checksq", "Approved", f.approved_proposal_value, "Step 3 · Approved"],
+    ["signed_contract_value", "pen", "Signed contracts", f.signed_contract_value, "Step 4 · Signed"],
+    ["invoiced_value", "file", "Invoiced", f.invoiced_value, "Step 5 · Billed"],
+    ["collected_cash", "chart", "Collected cash", f.collected_cash, "Step 6 · In hand"],
+    ["outstanding_receivables", "clock", "Receivables open", f.outstanding_receivables, "Owed to you"],
+    ["overdue_receivables", "bell", "Overdue", f.overdue_receivables, "Owed · late"],
   ];
   return (<div style={{ marginTop: 14 }}>
     <div className="rowflex" style={{ justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
-      <h3 style={{ margin: 0, fontSize: 17 }}>💰 Money — kept separate, on purpose</h3>
+      <h3 style={{ margin: 0, fontSize: 17 }}>Money — kept separate, on purpose</h3>
       <span className="tiny muted">Estimates are not revenue. Click any card to see the records behind it.</span>
     </div>
     <div className="finGrid">
@@ -202,7 +207,7 @@ function FinancesStrip({ f, openLead }: any) {
         const hot = key === "overdue_receivables" && (x?.value || 0) > 0;
         const win = key === "collected_cash" && (x?.value || 0) > 0;
         return (<div key={key} className={"finCard" + (hot ? " hot" : win ? " win" : "")} role="button" tabIndex={0} title={(x?.definition || "") + " — click to see the records"} onClick={() => setDrillKey(key)} onKeyDown={e => { if (e.key === "Enter") setDrillKey(key); }}>
-          <div className="finTop"><span className="finIc">{icon}</span><span className="finStage">{stage}</span></div>
+          <div className="finTop"><span className="finIc"><Ico n={icon} s={16} /></span><span className="finStage">{stage}</span></div>
           <div className="finLab">{label}</div>
           <div className="finVal">{money(x?.value || 0)}</div>
           <div className="finDef">{x?.definition || ""}</div>
@@ -238,9 +243,9 @@ function OnboardingCard({ go }: any) {
   if (!ob || ob.complete || hide) return null;
   const next = ob.steps.find((x: any) => !x.done);
   return (<div className="card" style={{ borderLeft: "4px solid #0b6e3f", marginBottom: 12 }}>
-    <div className="rowflex" style={{ justifyContent: "space-between" }}><b>🚀 Get set up — {ob.done_count} of {ob.total} done</b><button className="btn ghost small" onClick={() => { localStorage.setItem("wp_ob_hide", "1"); setHide(true); }}>Dismiss</button></div>
+    <div className="rowflex" style={{ justifyContent: "space-between" }}><b style={{ display: "inline-flex", alignItems: "center", gap: 7 }}><span style={{ color: "var(--ds-pine)", display: "inline-flex" }}><Ico n="zap" s={15} /></span>Get set up — {ob.done_count} of {ob.total} done</b><button className="btn ghost small" onClick={() => { localStorage.setItem("wp_ob_hide", "1"); setHide(true); }}>Dismiss</button></div>
     <div style={{ height: 8, background: "#e2e8f0", borderRadius: 6, margin: "8px 0" }}><div style={{ height: 8, width: Math.round(ob.done_count / ob.total * 100) + "%", background: "#0b6e3f", borderRadius: 6 }} /></div>
-    {ob.steps.map((x: any) => <div key={x.key} className="rowflex" style={{ padding: "5px 0", opacity: x.done ? .65 : 1 }}><span>{x.done ? "✅" : "⬜"}</span><div style={{ flex: 1 }}><b style={{ fontSize: 13.5 }}>{x.label}</b> <span className="muted" style={{ fontSize: 12 }}>— {x.hint}</span></div>{!x.done && next && x.key === next.key && <button className="btn small" onClick={() => go({ view: x.view })}>Do it →</button>}</div>)}
+    {ob.steps.map((x: any) => <div key={x.key} className="rowflex" style={{ padding: "5px 0", opacity: x.done ? .65 : 1 }}><span style={{ display: "inline-flex", color: x.done ? "var(--ds-pine)" : "#b6c2b9" }}><Ico n={x.done ? "checksq" : "square"} s={15} /></span><div style={{ flex: 1 }}><b style={{ fontSize: 13.5 }}>{x.label}</b> <span className="muted" style={{ fontSize: 12 }}>— {x.hint}</span></div>{!x.done && next && x.key === next.key && <button className="btn small" onClick={() => go({ view: x.view })}>Do it →</button>}</div>)}
     <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>Built around one thing: your first sent proposal. Everything else can wait.</p></div>);
 }
 
@@ -252,44 +257,44 @@ type WDef = { id: string; icon: string; title: string; blurb: string; defW: numb
 const ZONES: { v: string; label: string }[] = [{ v: "workspace", label: "Workspace" }, { v: "America/New_York", label: "New York" }, { v: "America/Chicago", label: "Chicago" }, { v: "America/Denver", label: "Denver" }, { v: "America/Los_Angeles", label: "Los Angeles" }, { v: "UTC", label: "UTC" }, { v: "Europe/London", label: "London" }, { v: "Asia/Karachi", label: "Karachi" }];
 const GROUP_ORDER = ["Home", "Work Queue", "Leads", "Proposals", "Jobs", "Schedule & Ops", "Finances", "Inbox", "Campaigns", "Reports"];
 const WIDGET_DEFS: WDef[] = [
-  { id: "onboarding", icon: "🚀", title: "Get set up", blurb: "Your go-live checklist with the next step. Hides itself when you're done.", defW: 12, minW: 6, maxW: 12, group: "Home" },
-  { id: "setup", icon: "🧭", title: "Setup checklist", blurb: "The remaining setup steps that unlock the machine. Hides itself when complete.", defW: 8, minW: 4, maxW: 12, group: "Home" },
-  { id: "stat_pipeline", icon: "💵", title: "Open pipeline", blurb: "Qualified → sent pipeline value, straight from your live leads.", defW: 3, minW: 2, maxW: 6, group: "Home" },
-  { id: "stat_proposals", icon: "📨", title: "Proposals this week", blurb: "Sent vs built this week — the North Star, with test-mode honesty.", defW: 3, minW: 2, maxW: 6, group: "Home" },
-  { id: "stat_fpar", icon: "✅", title: "First-pass approval", blurb: "Your approval rate against the 90% target.", defW: 3, minW: 2, maxW: 6, group: "Home" },
-  { id: "stat_won", icon: "🏆", title: "Won value", blurb: "Lifetime won value and deal count.", defW: 3, minW: 2, maxW: 6, group: "Home" },
-  { id: "finances", icon: "💰", title: "Money — five figures", blurb: "Pipeline, proposals, signed, invoiced, collected — never blended, every figure drills in.", defW: 8, minW: 4, maxW: 12, group: "Home" },
-  { id: "goal", icon: "🎯", title: "Goal — first-pass approval", blurb: "The gauge: approvals without changes against the 90% goal.", defW: 4, minW: 3, maxW: 8, group: "Home" },
-  { id: "agent", icon: "🤖", title: "Workpile Agent", blurb: "What the agent did, what's armed, and one-tap triage of untouched leads.", defW: 8, minW: 4, maxW: 12, group: "Home" },
-  { id: "calendar", icon: "📅", title: "Calendar", blurb: "Visits, crew, tasks, callbacks and due dates with one-tap completion.", defW: 4, minW: 3, maxW: 8, group: "Home" },
-  { id: "activity", icon: "📈", title: "Activity", blurb: "Every action the team and the agent took, per day — 14 or 30 days.", defW: 8, minW: 4, maxW: 12, group: "Home" },
-  { id: "quicklinks", icon: "⚡", title: "Quick links", blurb: "Today's plan, follow-ups, the backlog, approvals and reports.", defW: 4, minW: 3, maxW: 8, group: "Home" },
-  { id: "recent", icon: "👥", title: "Recently assigned", blurb: "The newest leads, their owners and AI scores.", defW: 8, minW: 4, maxW: 12, group: "Home" },
-  { id: "periods", icon: "📊", title: "This week vs last week", blurb: "Leads, proposals, wins, jobs and signed value — this week against last.", defW: 4, minW: 3, maxW: 12, group: "Home" },
-  { id: "clock", icon: "🕐", title: "Clock", blurb: "Time in three styles — Analog Pine, Digital Paper, Digital Midnight. Add several: one per timezone your team works in.", defW: 3, minW: 3, maxW: 6, group: "Home", multi: true, settings: [{ key: "style", label: "Style", def: "analog", options: [{ v: "analog", label: "Analog" }, { v: "paper", label: "Paper" }, { v: "midnight", label: "Midnight" }] }, { key: "zone", label: "Zone", def: "workspace", options: ZONES }] },
-  { id: "wq_queue", icon: "⚡", title: "Queue — worst first", blurb: "The Work Queue's top items right here: failed handoffs, expiring docs, approvals, callbacks — worst first.", defW: 8, minW: 4, maxW: 12, group: "Work Queue", multi: true, settings: [{ key: "contains", label: "Show", def: "all", options: [{ v: "all", label: "Everything" }, { v: "approval", label: "Approvals" }, { v: "handoff_failed", label: "Failed handoffs" }, { v: "lead_untouched", label: "Untouched leads" }, { v: "paperwork", label: "Paperwork & docs" }] }] },
-  { id: "wq_approvals", icon: "✅", title: "Approvals inbox", blurb: "Proposals waiting on a decision — approve them from Home, exactly like the Approvals page.", defW: 8, minW: 4, maxW: 12, group: "Work Queue" },
-  { id: "leads_pipeline", icon: "📊", title: "Pipeline by stage", blurb: "Lead counts and value at every stage, live from the same metrics as Reports.", defW: 4, minW: 3, maxW: 8, group: "Leads" },
-  { id: "leads_recent", icon: "👥", title: "Recent leads", blurb: "The newest leads across the whole pipeline — tap one to open it.", defW: 8, minW: 4, maxW: 12, group: "Leads", multi: true, settings: [{ key: "bucket", label: "Bucket", def: "all", options: [{ v: "all", label: "All leads" }, { v: "new", label: "New" }, { v: "working", label: "Working" }, { v: "proposal", label: "Proposal" }, { v: "won", label: "Won" }, { v: "closed", label: "Closed" }] }] },
-  { id: "leads_dupes", icon: "🧬", title: "Duplicates waiting", blurb: "Possible duplicate leads the de-dupe found, waiting for a merge decision.", defW: 4, minW: 3, maxW: 6, group: "Leads" },
-  { id: "prop_awaiting", icon: "📨", title: "Awaiting signature", blurb: "Proposals sent and waiting on the customer's signature, oldest first.", defW: 8, minW: 4, maxW: 12, group: "Proposals" },
-  { id: "jobs_active", icon: "🔧", title: "Active jobs", blurb: "Jobs in flight with their stage and value — tap to open the job.", defW: 8, minW: 4, maxW: 12, group: "Jobs", multi: true, settings: [{ key: "stage", label: "Stage", def: "all", options: [{ v: "all", label: "All active" }, { v: "scheduled", label: "Scheduled" }, { v: "active", label: "In progress" }, { v: "finishing", label: "Finishing" }] }] },
-  { id: "inspections_kpi", icon: "🔍", title: "Inspections", blurb: "Today's inspections, reviews waiting, overdue, open corrective actions and the 30-day pass rate.", defW: 6, minW: 4, maxW: 12, group: "Jobs" },
-  { id: "sched_agenda", icon: "📅", title: "Today's agenda", blurb: "Everything scheduled for today — visits, crew, tasks, callbacks, due dates.", defW: 4, minW: 3, maxW: 8, group: "Schedule & Ops", multi: true, settings: [{ key: "day", label: "Day", def: "today", options: [{ v: "today", label: "Today" }, { v: "tomorrow", label: "Tomorrow" }] }] },
-  { id: "ops_visits", icon: "📍", title: "Site visits — upcoming", blurb: "The next scheduled site visits, straight from the one shared visit record.", defW: 4, minW: 3, maxW: 8, group: "Schedule & Ops" },
-  { id: "fin_overdue", icon: "⚠️", title: "Overdue receivables", blurb: "Invoices past due with the exact open balance — the same figures as Money.", defW: 8, minW: 4, maxW: 12, group: "Finances" },
-  { id: "fin_ar", icon: "💰", title: "Receivables open", blurb: "Every open invoice balance, oldest due first.", defW: 8, minW: 4, maxW: 12, group: "Finances" },
-  { id: "fin_payments", icon: "🏦", title: "Recent payments", blurb: "The latest money in — deposits, invoice payments and refunds, netted honestly.", defW: 8, minW: 4, maxW: 12, group: "Finances" },
-  { id: "inbox_recent", icon: "✉️", title: "Inbox — needs attention", blurb: "The Inbox's priority order: urgent and overdue first, replies already labeled.", defW: 8, minW: 4, maxW: 12, group: "Inbox", multi: true, settings: [{ key: "show", label: "Show", def: "all", options: [{ v: "all", label: "Everything" }, { v: "overdue", label: "Overdue only" }] }] },
-  { id: "camp_perf", icon: "📣", title: "Campaign performance", blurb: "Campaigns with their leads, wins, pipeline and revenue.", defW: 8, minW: 4, maxW: 12, group: "Campaigns" },
-  { id: "demand_gap", icon: "🔍", title: "Demand gap", blurb: "Services customers ask for that you don't sell yet — and what they're worth.", defW: 4, minW: 3, maxW: 8, group: "Reports" },
-  { id: "dash_insights", icon: "🤖", title: "AI insights", blurb: "The AI's top observations from your live data — dupes, stale leads, leaks.", defW: 12, minW: 6, maxW: 12, group: "Home" },
-  { id: "dash_funnel", icon: "📊", title: "Pipeline funnel", blurb: "Lead counts at every stage with click-through to the filtered list.", defW: 6, minW: 3, maxW: 12, group: "Reports" },
-  { id: "dash_approvals", icon: "✋", title: "Approvals waiting", blurb: "What's sitting in the approvals inbox right now, with tier and age.", defW: 6, minW: 3, maxW: 12, group: "Reports" },
-  { id: "dash_series", icon: "📈", title: "Last 14 days — new vs won", blurb: "Daily new leads against wins for the last two weeks.", defW: 6, minW: 4, maxW: 12, group: "Reports" },
-  { id: "dash_service", icon: "🧰", title: "By service", blurb: "Leads, wins and value per service line — click through to the list.", defW: 6, minW: 4, maxW: 12, group: "Reports" },
-  { id: "dash_team", icon: "🏆", title: "Team leaderboard", blurb: "Active, won and lost per owner, plus field-report compliance.", defW: 6, minW: 4, maxW: 12, group: "Reports" },
-  { id: "dash_events", icon: "⚡", title: "Recent activity", blurb: "The latest events across every lead — stage moves, wins, submissions.", defW: 6, minW: 4, maxW: 12, group: "Reports" },
+  { id: "onboarding", icon: "zap", title: "Get set up", blurb: "Your go-live checklist with the next step. Hides itself when you're done.", defW: 12, minW: 6, maxW: 12, group: "Home" },
+  { id: "setup", icon: "target", title: "Setup checklist", blurb: "The remaining setup steps that unlock the machine. Hides itself when complete.", defW: 8, minW: 4, maxW: 12, group: "Home" },
+  { id: "stat_pipeline", icon: "chart", title: "Open pipeline", blurb: "Qualified → sent pipeline value, straight from your live leads.", defW: 3, minW: 2, maxW: 6, group: "Home" },
+  { id: "stat_proposals", icon: "file", title: "Proposals this week", blurb: "Sent vs built this week — the North Star, with test-mode honesty.", defW: 3, minW: 2, maxW: 6, group: "Home" },
+  { id: "stat_fpar", icon: "checksq", title: "First-pass approval", blurb: "Your approval rate against the 90% target.", defW: 3, minW: 2, maxW: 6, group: "Home" },
+  { id: "stat_won", icon: "target", title: "Won value", blurb: "Lifetime won value and deal count.", defW: 3, minW: 2, maxW: 6, group: "Home" },
+  { id: "finances", icon: "chart", title: "Money — five figures", blurb: "Pipeline, proposals, signed, invoiced, collected — never blended, every figure drills in.", defW: 8, minW: 4, maxW: 12, group: "Home" },
+  { id: "goal", icon: "target", title: "Goal — first-pass approval", blurb: "The gauge: approvals without changes against the 90% goal.", defW: 4, minW: 3, maxW: 8, group: "Home" },
+  { id: "agent", icon: "cpu", title: "Workpile Agent", blurb: "What the agent did, what's armed, and one-tap triage of untouched leads.", defW: 8, minW: 4, maxW: 12, group: "Home" },
+  { id: "calendar", icon: "calendar", title: "Calendar", blurb: "Visits, crew, tasks, callbacks and due dates with one-tap completion.", defW: 4, minW: 3, maxW: 8, group: "Home" },
+  { id: "activity", icon: "chart", title: "Activity", blurb: "Every action the team and the agent took, per day — 14 or 30 days.", defW: 8, minW: 4, maxW: 12, group: "Home" },
+  { id: "quicklinks", icon: "zap", title: "Quick links", blurb: "Today's plan, follow-ups, the backlog, approvals and reports.", defW: 4, minW: 3, maxW: 8, group: "Home" },
+  { id: "recent", icon: "users", title: "Recently assigned", blurb: "The newest leads, their owners and AI scores.", defW: 8, minW: 4, maxW: 12, group: "Home" },
+  { id: "periods", icon: "chart", title: "This week vs last week", blurb: "Leads, proposals, wins, jobs and signed value — this week against last.", defW: 4, minW: 3, maxW: 12, group: "Home" },
+  { id: "clock", icon: "clock", title: "Clock", blurb: "Time in three styles — Analog Pine, Digital Paper, Digital Midnight. Add several: one per timezone your team works in.", defW: 3, minW: 3, maxW: 6, group: "Home", multi: true, settings: [{ key: "style", label: "Style", def: "analog", options: [{ v: "analog", label: "Analog" }, { v: "paper", label: "Paper" }, { v: "midnight", label: "Midnight" }] }, { key: "zone", label: "Zone", def: "workspace", options: ZONES }] },
+  { id: "wq_queue", icon: "zap", title: "Queue — worst first", blurb: "The Work Queue's top items right here: failed handoffs, expiring docs, approvals, callbacks — worst first.", defW: 8, minW: 4, maxW: 12, group: "Work Queue", multi: true, settings: [{ key: "contains", label: "Show", def: "all", options: [{ v: "all", label: "Everything" }, { v: "approval", label: "Approvals" }, { v: "handoff_failed", label: "Failed handoffs" }, { v: "lead_untouched", label: "Untouched leads" }, { v: "paperwork", label: "Paperwork & docs" }] }] },
+  { id: "wq_approvals", icon: "checksq", title: "Approvals inbox", blurb: "Proposals waiting on a decision — approve them from Home, exactly like the Approvals page.", defW: 8, minW: 4, maxW: 12, group: "Work Queue" },
+  { id: "leads_pipeline", icon: "chart", title: "Pipeline by stage", blurb: "Lead counts and value at every stage, live from the same metrics as Reports.", defW: 4, minW: 3, maxW: 8, group: "Leads" },
+  { id: "leads_recent", icon: "users", title: "Recent leads", blurb: "The newest leads across the whole pipeline — tap one to open it.", defW: 8, minW: 4, maxW: 12, group: "Leads", multi: true, settings: [{ key: "bucket", label: "Bucket", def: "all", options: [{ v: "all", label: "All leads" }, { v: "new", label: "New" }, { v: "working", label: "Working" }, { v: "proposal", label: "Proposal" }, { v: "won", label: "Won" }, { v: "closed", label: "Closed" }] }] },
+  { id: "leads_dupes", icon: "repeat", title: "Duplicates waiting", blurb: "Possible duplicate leads the de-dupe found, waiting for a merge decision.", defW: 4, minW: 3, maxW: 6, group: "Leads" },
+  { id: "prop_awaiting", icon: "file", title: "Awaiting signature", blurb: "Proposals sent and waiting on the customer's signature, oldest first.", defW: 8, minW: 4, maxW: 12, group: "Proposals" },
+  { id: "jobs_active", icon: "kanban", title: "Active jobs", blurb: "Jobs in flight with their stage and value — tap to open the job.", defW: 8, minW: 4, maxW: 12, group: "Jobs", multi: true, settings: [{ key: "stage", label: "Stage", def: "all", options: [{ v: "all", label: "All active" }, { v: "scheduled", label: "Scheduled" }, { v: "active", label: "In progress" }, { v: "finishing", label: "Finishing" }] }] },
+  { id: "inspections_kpi", icon: "search", title: "Inspections", blurb: "Today's inspections, reviews waiting, overdue, open corrective actions and the 30-day pass rate.", defW: 6, minW: 4, maxW: 12, group: "Jobs" },
+  { id: "sched_agenda", icon: "calendar", title: "Today's agenda", blurb: "Everything scheduled for today — visits, crew, tasks, callbacks, due dates.", defW: 4, minW: 3, maxW: 8, group: "Schedule & Ops", multi: true, settings: [{ key: "day", label: "Day", def: "today", options: [{ v: "today", label: "Today" }, { v: "tomorrow", label: "Tomorrow" }] }] },
+  { id: "ops_visits", icon: "pin", title: "Site visits — upcoming", blurb: "The next scheduled site visits, straight from the one shared visit record.", defW: 4, minW: 3, maxW: 8, group: "Schedule & Ops" },
+  { id: "fin_overdue", icon: "bell", title: "Overdue receivables", blurb: "Invoices past due with the exact open balance — the same figures as Money.", defW: 8, minW: 4, maxW: 12, group: "Finances" },
+  { id: "fin_ar", icon: "chart", title: "Receivables open", blurb: "Every open invoice balance, oldest due first.", defW: 8, minW: 4, maxW: 12, group: "Finances" },
+  { id: "fin_payments", icon: "chart", title: "Recent payments", blurb: "The latest money in — deposits, invoice payments and refunds, netted honestly.", defW: 8, minW: 4, maxW: 12, group: "Finances" },
+  { id: "inbox_recent", icon: "chat", title: "Inbox — needs attention", blurb: "The Inbox's priority order: urgent and overdue first, replies already labeled.", defW: 8, minW: 4, maxW: 12, group: "Inbox", multi: true, settings: [{ key: "show", label: "Show", def: "all", options: [{ v: "all", label: "Everything" }, { v: "overdue", label: "Overdue only" }] }] },
+  { id: "camp_perf", icon: "zap", title: "Campaign performance", blurb: "Campaigns with their leads, wins, pipeline and revenue.", defW: 8, minW: 4, maxW: 12, group: "Campaigns" },
+  { id: "demand_gap", icon: "search", title: "Demand gap", blurb: "Services customers ask for that you don't sell yet — and what they're worth.", defW: 4, minW: 3, maxW: 8, group: "Reports" },
+  { id: "dash_insights", icon: "cpu", title: "AI insights", blurb: "The AI's top observations from your live data — dupes, stale leads, leaks.", defW: 12, minW: 6, maxW: 12, group: "Home" },
+  { id: "dash_funnel", icon: "chart", title: "Pipeline funnel", blurb: "Lead counts at every stage with click-through to the filtered list.", defW: 6, minW: 3, maxW: 12, group: "Reports" },
+  { id: "dash_approvals", icon: "pen", title: "Approvals waiting", blurb: "What's sitting in the approvals inbox right now, with tier and age.", defW: 6, minW: 3, maxW: 12, group: "Reports" },
+  { id: "dash_series", icon: "chart", title: "Last 14 days — new vs won", blurb: "Daily new leads against wins for the last two weeks.", defW: 6, minW: 4, maxW: 12, group: "Reports" },
+  { id: "dash_service", icon: "kanban", title: "By service", blurb: "Leads, wins and value per service line — click through to the list.", defW: 6, minW: 4, maxW: 12, group: "Reports" },
+  { id: "dash_team", icon: "target", title: "Team leaderboard", blurb: "Active, won and lost per owner, plus field-report compliance.", defW: 6, minW: 4, maxW: 12, group: "Reports" },
+  { id: "dash_events", icon: "zap", title: "Recent activity", blurb: "The latest events across every lead — stage moves, wins, submissions.", defW: 6, minW: 4, maxW: 12, group: "Reports" },
 ];
 const DEF_BY_ID = new Map(WIDGET_DEFS.map(d => [d.id, d]));
 // ---- Coordinate grid engine (v64) ----
@@ -385,7 +390,7 @@ function useWData(path: string, onForbidden?: () => void) {
   useLive(load);
   return { data, err, load };
 }
-const WShell = ({ icon, title, sub, onAll, children }: any) => (<div className="card" style={{ height: "100%" }}><h3 style={{ marginTop: 0, fontSize: 15 }}>{icon} {title}{onAll && <span className="more" onClick={onAll}>View all →</span>}</h3>{sub && <p className="muted" style={{ fontSize: 12.5, margin: "-6px 0 6px" }}>{sub}</p>}{children}</div>);
+const WShell = ({ icon, title, sub, onAll, children }: any) => (<div className="card" style={{ height: "100%" }}><h3 style={{ marginTop: 0, fontSize: 15, display: "flex", alignItems: "center", gap: 7 }}><span style={{ color: "var(--ds-pine)", display: "inline-flex" }}><Ico n={icon} s={15} /></span>{title}{onAll && <span className="more" onClick={onAll}>View all →</span>}</h3>{sub && <p className="muted" style={{ fontSize: 12.5, margin: "-6px 0 6px" }}>{sub}</p>}{children}</div>);
 const WLoad = () => <p className="muted" style={{ fontSize: 13 }}>Loading…</p>;
 const WErr = () => <p className="muted" style={{ fontSize: 13 }}>Couldn't load just now — it retries automatically on the next refresh.</p>;
 const asArr = (r: any): any[] => Array.isArray(r) ? r : (r?.items || r?.rows || []);
@@ -396,7 +401,7 @@ function WQueue({ go, openLead, onForbidden, settings }: any) {
   const matchQ = (q: any) => contains === "all" ? true : contains === "paperwork" ? ["paperwork", "doc_expiring"].includes(q.type) : q.type === contains;
   const matched = asArr(data).filter(matchQ);
   const items = matched.slice(0, 6);
-  return (<WShell icon="⚡" title="Queue — worst first" sub={contains !== "all" ? "Showing: " + contains.replaceAll("_", " ") : undefined} onAll={() => go({ view: "queue" })}>
+  return (<WShell icon="zap" title="Queue — worst first" sub={contains !== "all" ? "Showing: " + contains.replaceAll("_", " ") : undefined} onAll={() => go({ view: "queue" })}>
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && items.length === 0 && <p className="muted" style={{ fontSize: 13 }}>{contains === "all" ? "Queue is clear — nothing needs attention. 🎉" : "Nothing of this kind in the queue right now."}</p>}
     {items.map((q: any) => <div className="wRow" key={q.id} onClick={() => q.type === "approval" ? go({ view: "approvals" }) : q.lead_id ? openLead(q.lead_id) : go({ view: "queue" })}><span className="wScore">{Math.round(q.score || 0)}</span><span style={{ flex: 1, minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{q.title}</b><div className="muted" style={{ fontSize: 12 }}>{q.subtitle}</div></span><span className="muted" style={{ fontSize: 12 }}>{q.age_hours ? q.age_hours + "h" : ""}</span></div>)}
@@ -408,7 +413,7 @@ function WApprovals({ go, openLead, toast, onForbidden }: any) {
   const { data, err, load } = useWData("/api/approvals", onForbidden);
   const rows = asArr(data).slice(0, 5);
   const decide = async (a: any) => { try { await api(`/api/approvals/${a.id}/decide`, { method: "POST", body: { decision: "approved" } }); toast("Approved ✓ — " + (a.contact_name || "proposal")); load(); } catch (e: any) { toast(String(e?.message || e)); } };
-  return (<WShell icon="✅" title="Approvals inbox" onAll={() => go({ view: "approvals" })}>
+  return (<WShell icon="checksq" title="Approvals inbox" onAll={() => go({ view: "approvals" })}>
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && rows.length === 0 && <p className="muted" style={{ fontSize: 13 }}>Nothing waiting — approvals land here the moment the agent or the team submits one.</p>}
     {rows.map((a: any) => <div className="wRow" key={a.id}><span style={{ flex: 1, minWidth: 0, cursor: "pointer" }} onClick={() => a.lead_id && openLead(a.lead_id)}><b style={{ fontSize: 13.5 }}>{a.contact_name || "Lead"}</b><div className="muted" style={{ fontSize: 12 }}>{a.service_requested} · {money(a.proposal?.total ?? a.est_value)}{a.ready === false ? " · ⚠ checks missing" : ""}</div></span><button className="btn small" onClick={() => decide(a)}>Approve</button><button className="btn ghost small" onClick={() => go({ view: "approvals" })}>Review</button></div>)}
@@ -417,7 +422,7 @@ function WApprovals({ go, openLead, toast, onForbidden }: any) {
 function WLeadsPipeline({ d, go }: any) {
   const funnel = (d && d.funnel) || [];
   const maxV = Math.max(1, ...funnel.map((f: any) => f.value || 0));
-  return (<WShell icon="📊" title="Pipeline by stage" onAll={() => go({ view: "leads" })}>
+  return (<WShell icon="chart" title="Pipeline by stage" onAll={() => go({ view: "leads" })}>
     {funnel.length === 0 && <WLoad />}
     {funnel.map((f: any) => <div className="wRow" key={f.state} onClick={() => go({ view: "leads" })}><span style={{ width: 86, fontSize: 12.5, fontWeight: 600 }}>{String(f.state).replaceAll("_", " ")}</span><span className="wBar2"><span style={{ width: Math.max(3, Math.round(100 * (f.value || 0) / maxV)) + "%" }} /></span><span style={{ fontSize: 12.5 }}><b>{f.count}</b> · {money(f.value)}</span></div>)}
   </WShell>);
@@ -427,7 +432,7 @@ function WLeadsRecent({ go, openLead, onForbidden, settings }: any) {
   const bucket = (settings && settings.bucket) || "all";
   const BST: Record<string, string[]> = { new: ["NEW"], working: ["WORKING", "QUALIFIED"], proposal: ["PROPOSAL", "SENT", "FOLLOWUP"], won: ["WON"], closed: ["LOST", "NO_RESPONSE", "UNSERVICEABLE", "JUNK", "DUPLICATE"] };
   const rows = asArr(data).filter((l: any) => bucket === "all" || (BST[bucket] || []).includes(l.state)).slice(0, 6);
-  return (<WShell icon="👥" title="Recent leads" sub={bucket !== "all" ? "Bucket: " + bucket : undefined} onAll={() => go({ view: "leads" })}>
+  return (<WShell icon="users" title="Recent leads" sub={bucket !== "all" ? "Bucket: " + bucket : undefined} onAll={() => go({ view: "leads" })}>
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && rows.length === 0 && <p className="muted" style={{ fontSize: 13 }}>{bucket === "all" ? "No leads yet." : "No " + bucket + " leads right now."}</p>}
     {rows.map((l: any) => <div className="wRow" key={l.id} onClick={() => openLead(l.id)}><span style={{ flex: 1, minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{l.contact_name || "—"}</b><div className="muted" style={{ fontSize: 12 }}>{l.service_requested} · {money(l.est_value)}</div></span><span className="st info">{String(l.state || "").replaceAll("_", " ")}</span></div>)}
@@ -436,7 +441,7 @@ function WLeadsRecent({ go, openLead, onForbidden, settings }: any) {
 function WLeadsDupes({ go, onForbidden }: any) {
   const { data, err } = useWData("/api/leads?state=DUPLICATE", onForbidden);
   const n = asArr(data).length;
-  return (<WShell icon="🧬" title="Duplicates waiting">
+  return (<WShell icon="repeat" title="Duplicates waiting">
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && (n === 0 ? <p className="muted" style={{ fontSize: 13 }}>No duplicates waiting — the pipeline is clean.</p> : <div style={{ cursor: "pointer" }} onClick={() => go({ view: "leads", leads: { bucket: "closed" } })}><div style={{ fontSize: 30, fontWeight: 800 }}>{n}</div><p className="muted" style={{ fontSize: 12.5 }}>possible duplicate{n === 1 ? "" : "s"} found by de-dupe — review and merge →</p></div>)}
   </WShell>);
@@ -444,7 +449,7 @@ function WLeadsDupes({ go, onForbidden }: any) {
 function WPropAwaiting({ go, openLead, onForbidden }: any) {
   const { data, err } = useWData("/api/proposals", onForbidden);
   const rows = asArr(data).filter((p: any) => p.status === "sent").slice(0, 6);
-  return (<WShell icon="📨" title="Awaiting signature" onAll={() => go({ view: "proposals" })}>
+  return (<WShell icon="file" title="Awaiting signature" onAll={() => go({ view: "proposals" })}>
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && rows.length === 0 && <p className="muted" style={{ fontSize: 13 }}>Nothing out for signature right now.</p>}
     {rows.map((p: any) => <div className="wRow" key={p.id} onClick={() => p.lead_id && openLead(p.lead_id)}><span style={{ flex: 1, minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{p.contact_name || "Customer"}</b><div className="muted" style={{ fontSize: 12 }}>{p.quote_no ? p.quote_no + " · " : p.number ? "PROP-" + p.number + " · " : ""}{p.service_requested} · sent {String(p.sent_at || p.created_at || "").slice(0, 10)}</div></span><b style={{ fontSize: 13.5 }}>{money(p.total)}</b></div>)}
@@ -456,7 +461,7 @@ function WJobsActive({ go, onForbidden, settings }: any) {
   const SG: Record<string, string[]> = { scheduled: ["AWAITING_SCHEDULING", "SCHEDULED"], active: ["IN_PROGRESS", "ON_HOLD"], finishing: ["WORK_COMPLETED", "DOCUMENTATION_PENDING", "READY_TO_INVOICE", "INVOICED"] };
   const rows = asArr(data).filter((j: any) => !["CLOSED", "CANCELLED"].includes(j.stage)).filter((j: any) => stage === "all" || (SG[stage] || []).includes(j.stage)).slice(0, 6);
   const open = (j: any) => { const w = window as any; if (w.wpOpenJob) w.wpOpenJob(j.id); else go({ view: "projects" }); };
-  return (<WShell icon="🔧" title="Active jobs" sub={stage !== "all" ? "Stage: " + stage : undefined} onAll={() => go({ view: "projects" })}>
+  return (<WShell icon="kanban" title="Active jobs" sub={stage !== "all" ? "Stage: " + stage : undefined} onAll={() => go({ view: "projects" })}>
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && rows.length === 0 && <p className="muted" style={{ fontSize: 13 }}>{stage === "all" ? "No active jobs — won proposals become jobs automatically." : "No jobs at this stage right now."}</p>}
     {rows.map((j: any) => <div className="wRow" key={j.id} onClick={() => open(j)}><span style={{ flex: 1, minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{j.contact_name || j.service_requested || "Job"}</b><div className="muted" style={{ fontSize: 12 }}>{j.service_requested || ""}</div></span><span className="st info">{String(j.stage || "").replaceAll("_", " ")}</span><b style={{ fontSize: 13 }}>{money(j.value)}</b></div>)}
@@ -468,7 +473,7 @@ function WSchedAgenda({ go, openLead, onForbidden, settings }: any) {
   const dstr = d0.toISOString().slice(0, 10);
   const { data, err } = useWData(`/api/calendar?from=${dstr}&to=${dstr}`, onForbidden);
   const evs = asArr(data?.events || data).filter((e: any) => e.date === dstr).slice(0, 7);
-  return (<WShell icon="📅" title={day === "tomorrow" ? "Tomorrow's agenda" : "Today's agenda"} onAll={() => (window as any).wpGoTab?.("planner", "calendar")}>
+  return (<WShell icon="calendar" title={day === "tomorrow" ? "Tomorrow's agenda" : "Today's agenda"} onAll={() => (window as any).wpGoTab?.("planner", "calendar")}>
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && evs.length === 0 && <p className="muted" style={{ fontSize: 13 }}>{day === "tomorrow" ? "Nothing scheduled tomorrow." : "Nothing scheduled today."}</p>}
     {evs.map((e: any, i: number) => <div className="wRow" key={i} onClick={() => (e.why || e.thread) ? openAgendaDetail(e) : (e.lead_id && openLead(e.lead_id))}><span className="muted" style={{ fontSize: 12, width: 42 }}>{e.time && e.time !== "00:00" ? e.time : "—"}</span><span style={{ flex: 1, minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{e.title}</b>{e.why && <div className="agWhyLine">{e.why}</div>}<div className="muted" style={{ fontSize: 12 }}>{e.sub}</div></span></div>)}
@@ -477,7 +482,7 @@ function WSchedAgenda({ go, openLead, onForbidden, settings }: any) {
 function WOpsVisits({ go, openLead, onForbidden }: any) {
   const { data, err } = useWData("/api/ops", onForbidden);
   const rows = asArr(data?.site_visits).slice(0, 6);
-  return (<WShell icon="📍" title="Site visits — upcoming" onAll={() => go({ view: "ops" })}>
+  return (<WShell icon="pin" title="Site visits — upcoming" onAll={() => go({ view: "ops" })}>
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && rows.length === 0 && <p className="muted" style={{ fontSize: 13 }}>No visits scheduled.</p>}
     {rows.map((v: any) => <div className="wRow" key={v.id} onClick={() => v.lead_id && openLead(v.lead_id)}><span style={{ flex: 1, minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{v.service_requested || "Site visit"}</b><div className="muted" style={{ fontSize: 12 }}>{dt(v.scheduled_at)}{v.address ? " · " + v.address : ""}</div></span><span className="st warn">scheduled</span></div>)}
@@ -499,7 +504,7 @@ function WInboxRecent({ go, openLead, onForbidden, settings }: any) {
   const { data, err } = useWData("/api/inbox", onForbidden);
   const show = (settings && settings.show) || "all";
   const rows = asArr(data).filter((r: any) => (r.status || "open") === "open").filter((r: any) => show === "all" || r.overdue).slice(0, 6);
-  return (<WShell icon="✉️" title="Inbox — needs attention" sub={show === "overdue" ? "Overdue only" : undefined} onAll={() => go({ view: "inbox" })}>
+  return (<WShell icon="chat" title="Inbox — needs attention" sub={show === "overdue" ? "Overdue only" : undefined} onAll={() => go({ view: "inbox" })}>
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && rows.length === 0 && <p className="muted" style={{ fontSize: 13 }}>{show === "overdue" ? "Nothing overdue — inbox is healthy." : "Inbox zero. 🎉"}</p>}
     {rows.map((r: any) => <div className="wRow" key={r.id} onClick={() => r.lead_id ? openLead(r.lead_id) : go({ view: "inbox" })}><span style={{ flex: 1, minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{r.subject || r.from_name || r.from_email || "Message"}</b><div className="muted" style={{ fontSize: 12 }}>{r.from_name || r.from_email || ""}{r.snippet ? " · " + String(r.snippet).slice(0, 60) : ""}</div></span>{r.reply_label && <span className="tinyBadge" style={{ background: "#e7f6ec", color: "#0E5C3A" }}>{String(r.reply_label).replaceAll("_", " ")}</span>}{r.overdue && <span className="tinyBadge" style={{ background: "#fde8e8", color: "#b3261e" }}>overdue</span>}</div>)}
@@ -508,7 +513,7 @@ function WInboxRecent({ go, openLead, onForbidden, settings }: any) {
 function WCampaigns({ go, onForbidden }: any) {
   const { data, err } = useWData("/api/campaigns", onForbidden);
   const rows = asArr(data).slice(0, 5);
-  return (<WShell icon="📣" title="Campaign performance" onAll={() => go({ view: "campaigns" })}>
+  return (<WShell icon="zap" title="Campaign performance" onAll={() => go({ view: "campaigns" })}>
     {!data && !err && <WLoad />}{err && <WErr />}
     {data && rows.length === 0 && <p className="muted" style={{ fontSize: 13 }}>No campaigns yet — playbooks create them automatically.</p>}
     {rows.map((c: any) => { const st = c.stats || {}; return (<div className="wRow" key={c.id} onClick={() => go({ view: "campaigns" })}><span style={{ flex: 1, minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{c.name}</b><div className="muted" style={{ fontSize: 12 }}>{st.leads ?? st.members ?? 0} leads · {st.won ?? 0} won{st.revenue ? " · " + money(st.revenue) + " revenue" : ""}</div></span><span className="muted" style={{ fontSize: 12 }}>{c.status}</span></div>); })}
@@ -563,7 +568,7 @@ function HomeDash({ go, openLead, m, d }: any) {
   const auto = home.agent.automations || {};
   const autoNames: [string, string][] = [["auto_score", "Scoring"], ["auto_assign", "Assignment"], ["auto_dedupe", "De-dupe"], ["auto_reactivate", "Reactivation"]];
   const todayStr = localDateStr(new Date());
-  const KINDC: Record<string, [string, string]> = { callback: ["#fef9c3", "📞"], visit: ["#fce7f3", "📍"], schedule: ["#dbeafe", "👷"], task: ["#dcfce7", "✅"], followup: ["#ede9fe", "🔁"], invoice: ["#ffedd5", "🧾"], doc: ["#fee2e2", "📄"], expiry: ["#fef3c7", "⏳"], job: ["#e0e7ff", "🛠"] };
+  const KINDC: Record<string, [string, string]> = { callback: ["#f6f9f6", "phone"], visit: ["#f6f9f6", "pin"], schedule: ["#f6f9f6", "users"], task: ["#f6f9f6", "checksq"], followup: ["#f6f9f6", "repeat"], invoice: ["#f6f9f6", "file"], doc: ["#f6f9f6", "file"], expiry: ["#f6f9f6", "clock"], job: ["#f6f9f6", "kanban"] };
   const week: any[] = [...Array(7)].map((_, i) => { const dt = new Date(Date.now() + i * 86400000); return { key: dt.toISOString().slice(0, 10), dow: dt.toLocaleDateString(undefined, { weekday: "narrow" }), num: dt.getDate(), has: home.upcoming.some((u: any) => u.date === dt.toISOString().slice(0, 10)) }; });
   const byDay = new Map<string, any[]>(); for (const u of home.upcoming) { if (!byDay.has(u.date)) byDay.set(u.date, []); byDay.get(u.date)!.push(u); }
   const STC: Record<string, string> = { NEW: "info", WORKING: "warn", QUALIFIED: "info", PROPOSAL: "warn", SENT: "info", FOLLOWUP: "warn", WON: "pass", LOST: "fail", NO_RESPONSE: "warn", CLOSED: "info", JUNK: "fail" };
@@ -580,10 +585,10 @@ function HomeDash({ go, openLead, m, d }: any) {
     onboarding: () => <OnboardingCard go={go} />,
     inspections_kpi: () => <InspectionsKpiWidget go={go} />,
     setup: () => <SetupCard go={go} />,
-    stat_pipeline: () => (<div className="statCard animIn" style={{ animationDelay: "0ms", ["--glow" as any]: "#22c55e" }} onClick={() => go({ view: "leads", leads: { bucket: "proposal" } })}><div className="ic" style={{ background: "#dcfce7" }}>💵</div><div className="v">${num(pipe)}</div><div className="l">Open pipeline — qualified → sent</div></div>),
-    stat_proposals: () => (<div className="statCard animIn" style={{ animationDelay: "60ms", ["--glow" as any]: "#f59e0b" }} onClick={() => go({ view: "leads", leads: { bucket: "proposal" } })}><div className="ic" style={{ background: "#fef9c3" }}>📨</div><div className="v">{home.proposals_sent_week}<span style={{ fontSize: 14, color: "#94a3b8" }}> / {home.proposals_built_week} built</span></div><div className="l">Proposals sent this week ★ North Star{home.proposals_test_week > 0 ? ` — ${home.proposals_test_week} in test mode (not delivered)` : ""}</div></div>),
-    stat_fpar: () => (<div className="statCard animIn" style={{ animationDelay: "120ms", ["--glow" as any]: "#38bdf8" }} onClick={() => go({ view: "approvals" })}><div className="ic" style={{ background: "#dbeafe" }}>✅</div><div className="v">{m.first_pass_approval_rate !== null && m.first_pass_approval_rate !== undefined ? m.first_pass_approval_rate + "%" : "—"}</div><div className="l">First-pass approval · target 90%</div></div>),
-    stat_won: () => (<div className="statCard animIn" style={{ animationDelay: "180ms", ["--glow" as any]: "#e879f9" }} onClick={() => go({ view: "leads", leads: { bucket: "won" } })}><div className="ic" style={{ background: "#fce7f3" }}>🏆</div><div className="v">${num(wonM)}</div><div className="l">Won value — {num(m.won)} deals all time</div></div>),
+    stat_pipeline: () => (<div className="statCard animIn" style={{ animationDelay: "0ms", ["--glow" as any]: "#22c55e" }} onClick={() => go({ view: "leads", leads: { bucket: "proposal" } })}><div className="ic" style={{ background: "#eef3ef", color: "var(--ds-pine)" }}><Ico n="chart" s={17} /></div><div className="v">${num(pipe)}</div><div className="l">Open pipeline — qualified → sent</div></div>),
+    stat_proposals: () => (<div className="statCard animIn" style={{ animationDelay: "60ms", ["--glow" as any]: "#f59e0b" }} onClick={() => go({ view: "leads", leads: { bucket: "proposal" } })}><div className="ic" style={{ background: "#eef3ef", color: "var(--ds-pine)" }}><Ico n="file" s={17} /></div><div className="v">{home.proposals_sent_week}<span style={{ fontSize: 14, color: "#94a3b8" }}> / {home.proposals_built_week} built</span></div><div className="l">Proposals sent this week ★ North Star{home.proposals_test_week > 0 ? ` — ${home.proposals_test_week} in test mode (not delivered)` : ""}</div></div>),
+    stat_fpar: () => (<div className="statCard animIn" style={{ animationDelay: "120ms", ["--glow" as any]: "#38bdf8" }} onClick={() => go({ view: "approvals" })}><div className="ic" style={{ background: "#eef3ef", color: "var(--ds-pine)" }}><Ico n="checksq" s={17} /></div><div className="v">{m.first_pass_approval_rate !== null && m.first_pass_approval_rate !== undefined ? m.first_pass_approval_rate + "%" : "—"}</div><div className="l">First-pass approval · target 90%</div></div>),
+    stat_won: () => (<div className="statCard animIn" style={{ animationDelay: "180ms", ["--glow" as any]: "#e879f9" }} onClick={() => go({ view: "leads", leads: { bucket: "won" } })}><div className="ic" style={{ background: "#eef3ef", color: "var(--ds-pine)" }}><Ico n="target" s={17} /></div><div className="v">${num(wonM)}</div><div className="l">Won value — {num(m.won)} deals all time</div></div>),
     finances: () => <FinancesStrip f={home.finances} openLead={openLead} />,
     periods: () => <PeriodsStrip />,
     agent: () => (<div className="agentCard animIn" style={{ animationDelay: "120ms" }}>
@@ -618,7 +623,7 @@ function HomeDash({ go, openLead, m, d }: any) {
             const dayItems = home.upcoming.filter((u: any) => u.date === calDay);
             const rowKey = (u: any) => u.kind + ":" + (u.ref_id || u.task_id || u.title);
             const overdue = calDay === todayStr ? home.upcoming.filter((u: any) => u.date < todayStr && !calDone.has(rowKey(u))) : [];
-            const row = (u: any, i: number) => <div className="upCard" key={(u.task_id || u.kind + u.date + u.title) + i} style={{ background: (KINDC[u.kind] || ["#f1f5f9"])[0], animationDelay: `${i * 40}ms`, opacity: calDone.has(rowKey(u)) ? .45 : 1 }} onClick={() => (u.why || u.thread) ? openAgendaDetail(u) : (u.lead_id && openLead(u.lead_id))}><span className="upIc">{(KINDC[u.kind] || ["", "•"])[1]}</span><span className="upMain"><b>{u.title}</b>{u.why && <span className="agWhyLine">{u.why}</span>}<span className="upSub">{u.sub}{u.time && u.time !== "00:00" ? ` · ${u.time}` : ""}</span></span><span className="upAct">{!calDone.has(rowKey(u)) ? <AgendaComplete u={u} onDone={() => { setCalDone(prev => new Set(prev).add(rowKey(u))); reloadHome(); }} /> : null}{calDone.has(rowKey(u)) ? <span className="tiny" style={{ color: "#157347", fontWeight: 700 }}>✓ Done</span> : (u.time && u.time !== "00:00" ? <span className="upTime">{u.time}</span> : null)}</span></div>;
+            const row = (u: any, i: number) => <div className="upCard" key={(u.task_id || u.kind + u.date + u.title) + i} style={{ background: (KINDC[u.kind] || ["#f1f5f9"])[0], animationDelay: `${i * 40}ms`, opacity: calDone.has(rowKey(u)) ? .45 : 1 }} onClick={() => (u.why || u.thread) ? openAgendaDetail(u) : (u.lead_id && openLead(u.lead_id))}><span className="upIc"><Ico n={(KINDC[u.kind] || ["", "flag"])[1]} s={15} /></span><span className="upMain"><b>{u.title}</b>{u.why && <span className="agWhyLine">{u.why}</span>}<span className="upSub">{u.sub}{u.time && u.time !== "00:00" ? ` · ${u.time}` : ""}</span></span><span className="upAct">{!calDone.has(rowKey(u)) ? <AgendaComplete u={u} onDone={() => { setCalDone(prev => new Set(prev).add(rowKey(u))); reloadHome(); }} /> : null}{calDone.has(rowKey(u)) ? <span className="tiny" style={{ color: "#157347", fontWeight: 700 }}>✓ Done</span> : (u.time && u.time !== "00:00" ? <span className="upTime">{u.time}</span> : null)}</span></div>;
             return (<>
               <div className="weekStrip">{days.map(wd => <div key={wd.key} onClick={() => setCalDay(wd.key)} style={{ cursor: "pointer" }}><div className="wd">{wd.dow}</div><div className={`wn ${wd.key === todayStr ? "today" : ""} ${wd.n ? "has" : ""}`} style={wd.key === calDay ? { outline: "2.5px solid #166534", outlineOffset: 1 } : undefined}>{wd.num}</div>{wd.n > 0 && <div style={{ fontSize: 10, textAlign: "center", color: "#64748b" }}>{wd.n} item{wd.n === 1 ? "" : "s"}</div>}</div>)}</div>
               {overdue.length > 0 && <div style={{ marginTop: 6 }}><div className="muted" style={{ fontSize: 12, fontWeight: 700, color: "#b3261e" }}>⚠ Overdue ({overdue.length})</div>{overdue.slice(0, 5).map(row)}{overdue.length > 5 && <p className="muted" style={{ fontSize: 12 }}>+{overdue.length - 5} more overdue — work them in the Queue.</p>}</div>}
@@ -650,7 +655,7 @@ function HomeDash({ go, openLead, m, d }: any) {
   const cellKeys = (e: any, it: any) => { if (!editing) return; const cur = dispItems.find(x => x.iid === it.iid); if (!cur) return; const mv = (dx: number, dy: number) => commit(compactLayout(dispItems.map(x => x.iid === it.iid ? { ...x, x: Math.max(0, Math.min(12 - x.w, x.x + dx)), y: Math.max(0, x.y + dy) } : x), it.iid));
     if (e.key === "ArrowRight") { e.preventDefault(); mv(1, 0); } if (e.key === "ArrowLeft") { e.preventDefault(); mv(-1, 0); } if (e.key === "ArrowDown") { e.preventDefault(); mv(0, 1); } if (e.key === "ArrowUp") { e.preventDefault(); mv(0, -1); } if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeItem(cur); } };
   const renderBody = (it: any) => {
-    if (hiddenNow(it.wid) || forbidden.has(it.wid)) return <div className="card" style={{ padding: 16, height: "100%" }}><b>{DEF_BY_ID.get(it.wid)?.icon} {DEF_BY_ID.get(it.wid)?.title}</b><p className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>Not shown on your Home right now — it's complete, dismissed, or not part of your role's access. It stays in your layout; remove it if you never want it back.</p></div>;
+    if (hiddenNow(it.wid) || forbidden.has(it.wid)) return <div className="card" style={{ padding: 16, height: "100%" }}><b style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Ico n={DEF_BY_ID.get(it.wid)?.icon} s={14} /> {DEF_BY_ID.get(it.wid)?.title}</b><p className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>Not shown on your Home right now — it's complete, dismissed, or not part of your role's access. It stays in your layout; remove it if you never want it back.</p></div>;
     const FB = () => forbid(it.wid);
     if (it.wid === "wq_queue") return <WQueue go={go} openLead={openLead} onForbidden={FB} settings={it.settings} />;
     if (it.wid === "wq_approvals") return <WApprovals go={go} openLead={openLead} toast={toast} onForbidden={FB} />;
@@ -661,13 +666,13 @@ function HomeDash({ go, openLead, m, d }: any) {
     if (it.wid === "jobs_active") return <WJobsActive go={go} onForbidden={FB} settings={it.settings} />;
     if (it.wid === "sched_agenda") return <WSchedAgenda go={go} openLead={openLead} onForbidden={FB} settings={it.settings} />;
     if (it.wid === "ops_visits") return <WOpsVisits go={go} openLead={openLead} onForbidden={FB} />;
-    if (it.wid === "fin_overdue") return <WFinDrill dkey="overdue_receivables" icon="⚠️" title="Overdue receivables" go={go} openLead={openLead} onForbidden={FB} />;
-    if (it.wid === "fin_ar") return <WFinDrill dkey="outstanding_receivables" icon="💰" title="Receivables open" go={go} openLead={openLead} onForbidden={FB} />;
-    if (it.wid === "fin_payments") return <WFinDrill dkey="collected_cash" icon="🏦" title="Recent payments" go={go} openLead={openLead} onForbidden={FB} />;
+    if (it.wid === "fin_overdue") return <WFinDrill dkey="overdue_receivables" icon="bell" title="Overdue receivables" go={go} openLead={openLead} onForbidden={FB} />;
+    if (it.wid === "fin_ar") return <WFinDrill dkey="outstanding_receivables" icon="chart" title="Receivables open" go={go} openLead={openLead} onForbidden={FB} />;
+    if (it.wid === "fin_payments") return <WFinDrill dkey="collected_cash" icon="chart" title="Recent payments" go={go} openLead={openLead} onForbidden={FB} />;
     if (it.wid === "inbox_recent") return <WInboxRecent go={go} openLead={openLead} onForbidden={FB} settings={it.settings} />;
     if (it.wid === "camp_perf") return <WCampaigns go={go} onForbidden={FB} />;
     if (it.wid === "demand_gap") return <WDemandGap go={go} onForbidden={FB} />;
-    if (it.wid === "dash_insights") return (<div className="card"><h3 style={{ marginTop: 0 }}>🤖 AI insights <span className="more" onClick={() => go({ view: "ai" })}>Open AI Assistant →</span></h3>{ins.length === 0 && <p className="muted" style={{ fontSize: 13 }}>Insights appear as the agent finds duplicates, stale leads and leaks.</p>}{ins.slice(0, 3).map((i: any, k: number) => <div key={k} style={{ fontSize: 13, padding: "6px 0", borderTop: k ? "1px solid #eef1ee" : undefined }}>{i.icon} <b>{i.title}</b> — <span className="muted">{i.detail}</span></div>)}</div>);
+    if (it.wid === "dash_insights") return (<div className="card"><h3 style={{ marginTop: 0, display: "flex", alignItems: "center", gap: 7 }}><span style={{ color: "var(--ds-pine)", display: "inline-flex" }}><Ico n="cpu" s={15} /></span>AI insights <span className="more" onClick={() => go({ view: "ai" })}>Open AI Assistant →</span></h3>{ins.length === 0 && <p className="muted" style={{ fontSize: 13 }}>Insights appear as the agent finds duplicates, stale leads and leaks.</p>}{ins.slice(0, 3).map((i: any, k: number) => <div key={k} style={{ fontSize: 13, padding: "6px 0", borderTop: k ? "1px solid #eef1ee" : undefined }}>{i.icon} <b>{i.title}</b> — <span className="muted">{i.detail}</span></div>)}</div>);
     if (it.wid === "dash_funnel") { const maxF = Math.max(1, ...(d?.funnel || []).map((f: any) => f.count)); return (<div className="card funnel"><h3 style={{ marginTop: 0 }}>Pipeline funnel <span className="more" onClick={() => go({ view: "leads" })}>Open leads →</span></h3>{(d?.funnel || []).map((f: any) => <div className="row" key={f.state} onClick={() => go({ view: "leads", leads: { state: f.state } })}><div className="fl">{String(f.state).replaceAll("_", " ")}</div><div className="bar" style={{ width: `${Math.max(2, 100 * f.count / maxF)}%` }} /><div style={{ fontSize: 12.5, whiteSpace: "nowrap" }}><b>{f.count}</b> · {money(f.value)}</div></div>)}</div>); }
     if (it.wid === "dash_approvals") return (<div className="card"><h3 style={{ marginTop: 0 }}>Approvals waiting <span className="more" onClick={() => go({ view: "approvals" })}>Inbox →</span></h3>{(d?.approvals_pending || []).length === 0 && <p className="muted">Inbox zero. Nothing waiting on you.</p>}{(d?.approvals_pending || []).map((a: any) => <div className="feed" key={a.id}><div className="ev"><b>{a.service_requested}</b> · {money(a.est_value)}<br /><span>{a.tier} tier · submitted {dt(a.submitted_at)}</span></div></div>)}</div>);
     if (it.wid === "dash_series") { const maxS = Math.max(1, ...(d?.series || []).map((x: any) => x.created + x.won)); return (<div className="card"><h3 style={{ marginTop: 0 }}>Last 14 days — new vs won</h3><div className="bars">{(d?.series || []).map((x: any) => <div className="col" key={x.day}><div className="stk" style={{ height: `${Math.max(3, 100 * (x.created + x.won) / maxS)}px`, background: "#22c55e" }}><div className="c2" style={{ height: `${100 * x.created / Math.max(1, x.created + x.won)}%` }} /></div><div className="dl">{String(x.day).slice(5)}</div></div>)}</div><p className="muted" style={{ fontSize: 12 }}><span style={{ color: "#0ea5e9" }}>■</span> new leads · <span style={{ color: "#22c55e" }}>■</span> won</p></div>); }
@@ -688,7 +693,7 @@ function HomeDash({ go, openLead, m, d }: any) {
     const summary = settingsSummary(it);
     return (<div key={it.iid} ref={regRef} data-iid={it.iid} tabIndex={0} onKeyDown={e => cellKeys(e, it)} className={"wCell" + (dragId === it.iid ? " dragging" : "")} style={place}>
       <div className="wBar" onPointerDown={e => dragStart(e, it)} onPointerMove={dragMove} onPointerUp={dragEnd} title="Drag to move">
-        <span className="wGrip">⠿</span><span className="wTitle">{def.icon} {def.title}{summary ? " · " + summary : ""}</span>
+        <span className="wGrip">⠿</span><span className="wTitle"><Ico n={def.icon} s={14} /> {def.title}{summary ? " · " + summary : ""}</span>
         <span className="wBtns">
           {(def.settings || []).map((sd: any) => { const cur = (it.settings && it.settings[sd.key]) || sd.def; const opt = sd.options.find((o: any) => o.v === cur) || sd.options[0]; const nxt = sd.options[(sd.options.indexOf(opt) + 1) % sd.options.length]; return <button key={sd.key} className="wBtn" onPointerDown={e => e.stopPropagation()} onClick={() => updateSetting(it, sd.key, nxt.v)} title={sd.label + " — tap to change"}>{sd.label}: {opt.label}</button>; })}
           <button className="wBtn danger" onPointerDown={e => e.stopPropagation()} onClick={() => removeItem(it)} title="Remove from Home">✕</button>
@@ -712,10 +717,10 @@ function HomeDash({ go, openLead, m, d }: any) {
     {gallery && <div className="galOverlay" onClick={() => setGallery(false)}><div className="galPanel" onClick={e => e.stopPropagation()}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}><h3 style={{ margin: 0 }}>Add components</h3><button className="btn ghost small" onClick={() => setGallery(false)}>Close</button></div>
       <p className="muted" style={{ fontSize: 13 }}>Every component from across the app, grouped by module. Anything you pin here is the module's real component — live data, same actions, same permissions. Approve it here and it's approved everywhere.</p>
-      {GROUP_ORDER.map(g => { const ds = WIDGET_DEFS.filter(d => d.group === g && !forbidden.has(d.id) && (d.id !== "onboarding" || !obDone) && (d.id !== "setup" || !setupDone)); if (!ds.length) return null; return (<div key={g}><h4 className="galGroupH">{g}</h4><div className="galGrid">{ds.map(d => (<div className="galCard" key={d.id}><div style={{ fontSize: 22 }}>{d.icon}</div><b style={{ display: "block", marginTop: 4 }}>{d.title}</b><p className="muted" style={{ fontSize: 12.5, margin: "4px 0 10px", lineHeight: 1.5 }}>{d.blurb}</p>{placedIds.has(d.id) && !d.multi ? <span className="tinyBadge" style={{ background: "#e7f6ec", color: "#0E5C3A" }}>On your Home ✓</span> : <button className="btn small" onClick={() => addWidget(d)}>{placedIds.has(d.id) ? "+ Add another" : "+ Add"}</button>}</div>))}</div></div>); })}
+      {GROUP_ORDER.map(g => { const ds = WIDGET_DEFS.filter(d => d.group === g && !forbidden.has(d.id) && (d.id !== "onboarding" || !obDone) && (d.id !== "setup" || !setupDone)); if (!ds.length) return null; return (<div key={g}><h4 className="galGroupH">{g}</h4><div className="galGrid">{ds.map(d => (<div className="galCard" key={d.id}><div style={{ color: "var(--ds-pine)" }}><Ico n={d.icon} s={22} /></div><b style={{ display: "block", marginTop: 4 }}>{d.title}</b><p className="muted" style={{ fontSize: 12.5, margin: "4px 0 10px", lineHeight: 1.5 }}>{d.blurb}</p>{placedIds.has(d.id) && !d.multi ? <span className="tinyBadge" style={{ background: "#e7f6ec", color: "#0E5C3A" }}>On your Home ✓</span> : <button className="btn small" onClick={() => addWidget(d)}>{placedIds.has(d.id) ? "+ Add another" : "+ Add"}</button>}</div>))}</div></div>); })}
       <p className="muted" style={{ fontSize: 12.5, marginTop: 14 }}>Excluded on purpose: platform-admin console, API keys, role editors and billing internals — security-sensitive surfaces don't belong on a glanceable wall.</p>
     </div></div>}
-    {removed && <div className="undoBar"><span>{DEF_BY_ID.get(removed.item.wid)?.icon} {DEF_BY_ID.get(removed.item.wid)?.title} removed</span><button className="btn small" onClick={undoRemove}>Undo</button><button className="wBtn" onClick={() => setRemoved(null)}>✕</button></div>}
+    {removed && <div className="undoBar"><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Ico n={DEF_BY_ID.get(removed.item.wid)?.icon} s={14} /> {DEF_BY_ID.get(removed.item.wid)?.title} removed</span><button className="btn small" onClick={undoRemove}>Undo</button><button className="wBtn" onClick={() => setRemoved(null)}>✕</button></div>}
     {runOpen && <AgentRunModal close={() => setRunOpen(false)} done={(msg: string) => { setRunOpen(false); toast(msg); api("/api/home").then(setHome).catch(() => {}); }} />}
     <div className="toastBox">{toasts.map(t => <div className="toast" key={t.id}>✅ {t.text}</div>)}</div>
   </div>);
@@ -727,7 +732,7 @@ function AgentRunModal({ close, done }: any) {
   useEffect(() => { (async () => {
     const auto = await api("/api/ai/automations").catch(() => ({}));
     const plan: any[] = [];
-    if (auto.auto_score) plan.push(["score", "🎯", "Scoring every lead", "scored", "leads scored"]);
+    if (auto.auto_score) plan.push(["score", "target", "Scoring every lead", "scored", "leads scored"]);
     if (auto.auto_assign) plan.push(["assign", "👤", "Assigning unowned leads", "assigned", "leads assigned"]);
     if (auto.auto_dedupe) plan.push(["dedupe", "🧹", "Merging duplicates", "archived_duplicates", "duplicates archived"]);
     if (auto.auto_reactivate) plan.push(["reactivate", "🔁", "Reactivating stale leads", "reactivation_tasks", "follow-up tasks created"]);
@@ -762,13 +767,13 @@ function Dashboard({ go, openLead }: any) {
   const m = d.metrics;
   const K = ({ lab, val, hint, onClick, cls }: any) => <div className="kpi" onClick={onClick}><div className="lab">{lab}</div><div className="val">{val}</div><div className="hint">{hint}</div></div>;
   return (<div>
-    <h2 className="pt">Dashboard</h2><p className="sub">Every number is live and clickable — drill straight into the records behind it.</p>
-    {brief && <div className="briefCard"><div style={{ flex: 1 }}><div className="briefTag">☀️ MORNING BRIEF — {dOnly(brief.generated_at)}</div><div className="briefHead">{brief.headline}</div>
+    <h2 className="pt">Dashboard</h2>
+    {brief && <div className="briefCard"><div style={{ flex: 1 }}><div className="briefTag">MORNING BRIEF — {dOnly(brief.generated_at)}</div><div className="briefHead">{brief.headline}</div>
       <div className="chipRow" style={{ marginTop: 10 }}>
         {brief.pending_approvals > 0 && <button className="chip on" onClick={() => go({ view: "approvals" })}>{brief.pending_approvals} approvals waiting →</button>}
         {brief.undelivered_finals > 0 && <button className="chip" onClick={() => go({ view: "handoffs" })}>{brief.undelivered_finals} finals not yet picked up →</button>}
         {brief.backlog_remaining > 0 && <button className="chip" onClick={() => go({ view: "leads", leads: { bucket: "new" } })}>{brief.backlog_remaining} in backlog →</button>}
-        <button className="chip" onClick={() => go({ view: "ai" })}>🤖 AI insights →</button></div></div>
+        <button className="chip" onClick={() => go({ view: "ai" })}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Ico n="cpu" s={13} /> AI insights →</span></button></div></div>
       <div className="briefSide">{(brief.stuck || []).slice(0, 3).map((t: any, i: number) => <div key={i}>⏰ {t.service_requested} — {t.state.replaceAll("_", " ").toLowerCase()}, overdue</div>)}</div></div>}
     <HomeDash go={go} openLead={openLead} m={m} d={d} />
     <DashboardPins />
@@ -794,7 +799,7 @@ function Leads({ initial, openLead, users, me }: any) {
     setDragId(""); loadBoard(); setTickFix(t => t + 1); };
   const Pager = () => <div className="pager"><span>{num(data.total)} leads · page {data.page} of {num(data.pages)}</span><button className="btn ghost small" disabled={data.page <= 1} onClick={() => setF({ ...f, page: data.page - 1 })}>← Prev</button><button className="btn ghost small" disabled={data.page >= data.pages} onClick={() => setF({ ...f, page: data.page + 1 })}>Next →</button></div>;
   return (<div>
-    <h2 className="pt">Leads <button className="btn" style={{ float: "right" }} onClick={() => setSyncOpen(true)}>⇅ Sync leads</button></h2><p className="sub">Search, filter, sort — built for thousands of records. Click any row to open the full record.</p>
+    <h2 className="pt">Leads <button className="btn" style={{ float: "right" }} onClick={() => setSyncOpen(true)}>Sync leads</button></h2><p className="sub">Click any row to open the full record.</p>
     {syncOpen && <SyncModal close={() => setSyncOpen(false)} done={() => setTickFix(t => t + 1)} />}
     <div className="rowflex">
       <div style={{ flex: 1, minWidth: 220 }}><Typeahead kinds={["customers", "services"]} placeholder="Search name, phone, email, service, notes…" value={f.q || ""} onChange={v => setF({ ...f, q: v, page: 1 })} /></div>
@@ -806,8 +811,8 @@ function Leads({ initial, openLead, users, me }: any) {
       <span className="muted" style={{ alignSelf: "center", fontWeight: 700, fontSize: 12 }}>SAVED VIEWS:</span>
       <button className="chip" onClick={() => setF({ page: 1 })}>All leads</button>
       <button className="chip" onClick={() => setF({ page: 1, owner_id: me?.id })}>My leads</button>
-      <button className="chip" onClick={() => setF({ page: 1, overdue: "1" })}>⏰ Overdue next steps</button>
-      <button className="chip" onClick={() => setF({ page: 1, min_value: "10000", sort: "value" })}>💰 High value $10k+</button>
+      <button className="chip" onClick={() => setF({ page: 1, overdue: "1" })}>Overdue next steps</button>
+      <button className="chip" onClick={() => setF({ page: 1, min_value: "10000", sort: "value" })}>High value $10k+</button>
       <button className="chip" onClick={() => setF({ page: 1, unassigned: "1" })}>Unassigned</button>
     </div>
     {sel.size > 0 && <div className="ok" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><b>{sel.size} selected</b>
@@ -1071,7 +1076,7 @@ function Approvals({ openLead }: any) {
   useEffect(load, []);
   const decide = async (a: any, decision: string) => { try { await api(`/api/approvals/${a.id}/decide`, { method: "POST", body: { decision, reason_code: reason[a.id] || undefined } }); load(); } catch (e: any) { alert(e.message === "reason_required" ? "Rejections need a reason — pick one first." : e.message); } };
   return (<div><h2 className="pt">Approval Inbox</h2><p className="sub">Complete packets only — the Gate already verified contact, scope, visit, PM and price-book pricing. Target: approve in under 10 seconds.</p>
-    {rows.length === 0 && <div className="card" style={{ textAlign: "center", padding: 34 }}><div style={{ fontSize: 34 }}>🎉</div><b>Inbox zero.</b><p className="muted">Nothing is waiting on an approver. Every packet that needed a decision got one — this is what a cleared pile looks like. New submissions land here the second they pass the Completeness Gate.</p></div>}
+    {rows.length === 0 && <div className="card" style={{ textAlign: "center", padding: 34 }}><b>Inbox zero.</b><p className="muted">Nothing is waiting on an approver. Every packet that needed a decision got one — this is what a cleared pile looks like. New submissions land here the second they pass the Completeness Gate.</p></div>}
     {rows.map(a => <div className="card" key={a.id}>
       <div className="rowflex" style={{ justifyContent: "space-between" }}><div><b style={{ fontSize: 16 }}>{a.service_requested}</b> <span className="muted">for {a.contact_name}</span><br /><span className="muted">{money(a.est_value)} · {a.tier} tier · submitted {dt(a.submitted_at)} · age {a.age_hours}h</span></div>
       <button className="btn ghost small" onClick={() => openLead(a.lead_id)}>Open full record →</button></div>
@@ -1653,7 +1658,7 @@ function SetupCard({ go }: any) {
   const next = st.steps.find((s: any) => !s.done);
   return (<div className="card" style={{ borderLeft: "4px solid #0E5C3A", marginBottom: 12 }}><div className="rowflex" style={{ justifyContent: "space-between" }}><b>🚀 Finish setting up Workpile — {st.done} of {st.total} done</b><button className="btn ghost small" onClick={() => { setHide(true); try { localStorage.setItem("wp_setup_hide", "1"); } catch {} }}>Dismiss</button></div>
     <div style={{ height: 8, background: "#e7efe9", borderRadius: 6, margin: "8px 0" }}><div style={{ height: 8, width: st.pct + "%", background: "#22C55E", borderRadius: 6 }} /></div>
-    {st.steps.map((s: any) => <div key={s.key} className="rowflex" style={{ padding: "3px 0", fontSize: 13.5 }}><span style={{ flex: 1 }}>{s.done ? "✅" : "⬜"} {s.label}{!s.done && next?.key === s.key ? <span className="tinyBadge" style={{ marginLeft: 6 }}>next</span> : null}</span>{!s.done && <button className="btn ghost small" onClick={() => go({ view: s.view })}>Do it →</button>}</div>)}
+    {st.steps.map((s: any) => <div key={s.key} className="rowflex" style={{ padding: "3px 0", fontSize: 13.5 }}><span style={{ flex: 1, display: "inline-flex", alignItems: "center", gap: 7 }}><span style={{ display: "inline-flex", color: s.done ? "var(--ds-pine)" : "#b6c2b9" }}><Ico n={s.done ? "checksq" : "square"} s={15} /></span>{s.label}{!s.done && next?.key === s.key ? <span className="tinyBadge" style={{ marginLeft: 6 }}>next</span> : null}</span>{!s.done && <button className="btn ghost small" onClick={() => go({ view: s.view })}>Do it →</button>}</div>)}
     <p className="muted" style={{ fontSize: 12, marginTop: 6 }}>Each step unlocks a piece of the machine: priced services make proposals instant, the review link powers the playbooks, a connected mailbox feeds the Inbox.</p></div>);
 }
 
@@ -1662,7 +1667,7 @@ function DeliverabilityPanel() {
   const load = () => { api("/api/deliverability").then(setD).catch(() => {}); };
   useEffect(load, []);
   if (!d) return <div className="card"><h3 style={{ marginTop: 0 }}>📬 Deliverability & senders</h3><p className="muted">Loading…</p></div>;
-  const icon = (s: string) => s === "pass" ? "✅" : s === "warn" ? "⚠️" : s === "fail" ? "❌" : "❔";
+  const icon = (s: string) => s === "pass" ? "checksq" : s === "warn" ? "flag" : s === "fail" ? "x" : "clock";
   const f = d.failures_30d || { sent: 0, failed: 0, failure_rate: null };
   return (<div className="card"><h3 style={{ marginTop: 0 }}>📬 Deliverability & senders</h3>
     <p className="muted" style={{ fontSize: 12.5 }}>Campaigns send from your sender identities — add more addresses on your verified sending domain and campaigns can rotate across them, each with its own daily limit. New senders warm up gradually (guidance based on sender age; Workpile has no warmup pool — limits and pacing do the work). Campaigns auto-pause if delivery failures pass 5% over 7 days.</p>
@@ -1673,7 +1678,7 @@ function DeliverabilityPanel() {
       <div className="finCard"><div className="finLab">👥 Sender identities</div><div className="finVal">{(d.identities || []).filter((i: any) => i.active).length}</div><div className="finDef">active of {(d.identities || []).length}</div></div>
       <div className="finCard"><div className="finLab">🌐 Sending domain</div><div className="finVal" style={{ fontSize: 17 }}>{d.domain || "not set"}</div><div className="finDef">{d.from_email || "set your From email in Workspace settings"}</div></div>
     </div>
-    {d.domain && <div style={{ margin: "8px 0" }}><b style={{ fontSize: 13.5 }}>Domain authentication — live DNS checks</b>{d.checks.map((c: any) => <div key={c.key} className="rowflex" style={{ padding: "4px 0", borderBottom: "1px solid #eef2f7", fontSize: 13 }}><span>{icon(c.status)}</span><span style={{ minWidth: 300 }}><b>{c.label}</b></span><span className="muted" style={{ flex: 1 }}>{c.detail}</span></div>)}</div>}
+    {d.domain && <div style={{ margin: "8px 0" }}><b style={{ fontSize: 13.5 }}>Domain authentication — live DNS checks</b>{d.checks.map((c: any) => <div key={c.key} className="rowflex" style={{ padding: "4px 0", borderBottom: "1px solid #eef2f7", fontSize: 13 }}><span style={{ display: "inline-flex", color: c.status === "pass" ? "var(--ds-pine)" : c.status === "fail" ? "#b91c1c" : "#b45309" }}><Ico n={icon(c.status)} s={14} /></span><span style={{ minWidth: 300 }}><b>{c.label}</b></span><span className="muted" style={{ flex: 1 }}>{c.detail}</span></div>)}</div>}
     <div style={{ marginTop: 10 }}><b style={{ fontSize: 13.5 }}>Sender identities</b>
       {(d.identities || []).map((i: any) => <div key={i.id} className="rowflex" style={{ padding: "6px 0", borderBottom: "1px solid #eef2f7" }}><span style={{ flex: 1, minWidth: 0 }}><b>{i.name}</b> <span className="muted">{i.email}</span> {i.is_default ? <span className="tinyBadge">default</span> : null} {!i.active ? <span className="tinyBadge">inactive</span> : null}<br /><span className="muted" style={{ fontSize: 12 }}>{i.sent_today}/{i.effective_limit} sent today{i.warmup_recommended ? ` · 🌱 warming up (recommended ≤${i.warmup_recommended}/day)` : " · warmed up"}{i.warmup_override ? " · warmup overridden" : ""}</span></span>
         <label className="muted" style={{ fontSize: 12 }}>limit <input type="number" min={1} style={{ width: 62 }} defaultValue={i.daily_limit} onBlur={async e => { await api("/api/sender-identities/" + i.id, { method: "PATCH", body: { daily_limit: Number(e.target.value) || 30 } }); load(); }} /></label>
@@ -2251,11 +2256,11 @@ function ProposalsView({ openLead }: any) {
   const outValue = rows.filter(r => r.status === "sent").reduce((a, r) => a + (r.total || 0), 0);
   const signedValue = rows.filter(r => r.status === "signed").reduce((a, r) => a + (r.total || 0), 0);
   if (tab === "approvals") return (<div><h2 className="pt">Proposals</h2><div className="tabs"><button onClick={() => setTab("list")}>All proposals</button><button className="on">Approvals</button></div><Approvals openLead={openLead} embedded /></div>);
-  return (<div><h2 className="pt">Proposals</h2><p className="sub">Every proposal in the business — priced from the book, gated by policy, tracked to signature. Approvals live here and in the Work Queue.</p>
+  return (<div><h2 className="pt">Proposals</h2><p className="sub">Priced from the book, gated by policy, tracked to signature.</p>
     <div className="tabs"><button className="on">All proposals</button><button onClick={() => setTab("approvals")}>Approvals</button></div>
-    <div className="rowflex" style={{ marginBottom: 10 }}><span className="chip">{rows.length} total</span><span className="chip">{counts("draft")} drafts</span><span className="chip">{counts("sent")} out · {money(outValue)}</span><span className="chip">{counts("signed")} signed · {money(signedValue)}</span></div>
+    <div className="ds-kpis" style={{ margin: "12px 0" }}><div className="ds-kpi"><b>{rows.length}</b><span>Total proposals</span></div><div className="ds-kpi"><b>{counts("draft")}</b><span>Drafts</span></div><div className="ds-kpi"><b>{money(outValue)}</b><span>Out for signature · {counts("sent")}</span></div><div className="ds-kpi"><b>{money(signedValue)}</b><span>Signed · {counts("signed")}</span></div></div>
     {aging && (aging.d31_60.count + aging.d61_90.count + aging.over_90.count + aging.expired.count) > 0 && <div className="card" style={{ padding: "10px 14px", marginBottom: 10 }}><div className="rowflex"><b>Sent-quote aging</b><span className="chip">≤30d · {aging.current.count} · {money(aging.current.total)}</span><span className="chip">31–60d · {aging.d31_60.count} · {money(aging.d31_60.total)}</span><span className="chip">61–90d · {aging.d61_90.count} · {money(aging.d61_90.total)}</span><span className="chip" style={aging.over_90.count ? { background: "#FEF3C7" } : undefined}>90d+ · {aging.over_90.count} · {money(aging.over_90.total)}</span>{aging.expired.count > 0 && <span className="chip">Expired · {aging.expired.count}</span>}{aging.over_90.count > 0 && <button className="btn ghost small" onClick={async () => { if (!window.confirm(`Expire ${aging.over_90.count} proposal(s) sent over 90 days ago? Follow-ups stop; they can be revived.`)) return; await api("/api/proposals/bulk-expire", { method: "POST", body: { ids: aging.over_90.ids } }); loadAging(); }}>Expire the 90d+ set</button>}</div></div>}
-    {rows.map(r => <div key={r.id} className="card" style={{ padding: "10px 14px", marginBottom: 7, display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><b>{r.contact_name || "Customer"}</b> — {r.service_requested || ""} <span className="muted">· v{r.version} · {dt(r.created_at)}{r.sent_at ? " · sent " + dt(r.sent_at) : ""}{r.signed_at ? " · signed " + dt(r.signed_at) : ""}{r.status === "sent" && r.expires_at ? " · valid until " + dt(r.expires_at) : ""}</span></div><b>{money(r.total)}</b><span className={`st ${r.status === "signed" ? "pass" : r.status === "sent" ? "warn" : "fail"}`}>{r.status}</span><button className="btn ghost small" onClick={() => openLead(r.lead_id)}>Open lead →</button>{r.status === "expired" && <button className="btn ghost small" onClick={async () => { await api(`/api/proposals/${r.id}/revive`, { method: "POST", body: {} }); loadAging(); }}>Revive</button>}</div>)}
+    {rows.map(r => <div key={r.id} className="card" style={{ padding: "10px 14px", marginBottom: 7, display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><b>{r.contact_name || "Customer"}</b> — {r.service_requested || ""} <span className="muted">· v{r.version} · {dt(r.created_at)}{r.sent_at ? " · sent " + dt(r.sent_at) : ""}{r.signed_at ? " · signed " + dt(r.signed_at) : ""}{r.status === "sent" && r.expires_at ? " · valid until " + dt(r.expires_at) : ""}</span></div><b>{money(r.total)}</b><span className={`st ${r.status === "signed" ? "pass" : r.status === "sent" ? "warn" : r.status === "expired" ? "fail" : ""}`}>{r.status}</span><button className="btn ghost small" onClick={() => openLead(r.lead_id)}>Open lead →</button>{r.status === "expired" && <button className="btn ghost small" onClick={async () => { await api(`/api/proposals/${r.id}/revive`, { method: "POST", body: {} }); loadAging(); }}>Revive</button>}</div>)}
     {rows.length === 0 && <div className="card" style={{ textAlign: "center", padding: 26 }}>No proposals yet — build the first one from any lead.</div>}
   </div>);
 }
@@ -2420,7 +2425,7 @@ function SnapQueue() {
   const rows: [string, string, string, string][] = [
     ["✋", "Approval waiting", "Harbor Point HOA — Mold Testing · $1,450", "Decide"],
     ["📍", "Site visit tomorrow, 9:00 AM", "Tank Removal — Retail Plaza · crew assigned", "View"],
-    ["🧾", "Invoice overdue 6 days", "Groundwater Study · $3,280 · reminder drafted", "Review"],
+    ["file", "Invoice overdue 6 days", "Groundwater Study · $3,280 · reminder drafted", "Review"],
     ["⚠️", "Inspection failed — action open", "AHERA Survey — Office Complex · corrective action", "Open"],
   ];
   return (<SnapShell title="Work Queue" pill="24 open · 3 overdue">{rows.map((r, i) => (<div className="nwRow" key={i}><span className="nwRowIc">{r[0]}</span><span className="nwRowTx"><b>{r[1]}</b><span>{r[2]}</span></span><span className="nwRowBtn">{r[3]}</span></div>))}<p className="nwSnapFoot">Everything that needs a human — worst first. Nothing sits without an owner, a next step, and a due time.</p></SnapShell>);
@@ -3035,7 +3040,7 @@ function SyncModal({ close, done }: any) {
 
 
 const relTime = (s: any) => { if (!s) return ""; const m = Math.max(1, Math.round((Date.now() - new Date(s).getTime()) / 60000)); if (m < 60) return m + "m ago"; const h = Math.round(m / 60); if (h < 24) return h + "h ago"; return Math.round(h / 24) + "d ago"; };
-const EV_ICON: Record<string, string> = { created: "🆕", state_changed: "➡️", proposal_created: "📄", proposal_sent: "📨", message_email: "✉️", message_sms: "💬", task: "✅", note: "📝", approval_requested: "🙋", approval_decided: "⚖️", signed: "✍️" };
+const EV_ICON: Record<string, string> = { created: "zap", state_changed: "repeat", proposal_created: "file", proposal_sent: "file", message_email: "chat", message_sms: "chat", task: "checksq", note: "pen", approval_requested: "users", approval_decided: "sliders", signed: "pen" };
 function MyDay({ user, openLead, go }: any) {
   const [d, setD] = useState<any>(null); const [tickL, setTickL] = useState(0);
   useEffect(() => { api("/api/myday").then(setD).catch(() => {}); }, [tickL]);
@@ -3043,7 +3048,7 @@ function MyDay({ user, openLead, go }: any) {
   const first = (user?.name || "").split(" ")[0];
   if (!d) return <p className="muted">Loading your day…</p>;
   const done = async (tid: string) => { await api(`/api/tasks/${tid}/complete`, { method: "POST", body: {} }); setTickL(t => t + 1); };
-  const TaskRow = ({ t, late }: any) => <div className="pulseRow" style={{ cursor: "default" }}><span className="pulseIco">{late ? "⏰" : "✅"}</span><div style={{ flex: 1 }} onClick={() => openLead(t.lead_id)}><b>{t.title}</b> <span className="muted">· {t.contact_name || ""} — {t.service_requested || ""}</span><br /><span className={late ? "" : "muted"} style={late ? { color: "#b91c1c", fontWeight: 600 } : {}}>{late ? "Overdue — " : "Due "}{dOnly(t.due_at)}</span></div><button className="btn ghost small" onClick={() => done(t.id)}>✓ Done</button></div>;
+  const TaskRow = ({ t, late }: any) => <div className="pulseRow" style={{ cursor: "default" }}><span className="pulseIco">{late ? "⏰" : "checksq"}</span><div style={{ flex: 1 }} onClick={() => openLead(t.lead_id)}><b>{t.title}</b> <span className="muted">· {t.contact_name || ""} — {t.service_requested || ""}</span><br /><span className={late ? "" : "muted"} style={late ? { color: "#b91c1c", fontWeight: 600 } : {}}>{late ? "Overdue — " : "Due "}{dOnly(t.due_at)}</span></div><button className="btn ghost small" onClick={() => done(t.id)}>✓ Done</button></div>;
   const nothing = d.overdue_tasks.length + d.today_tasks.length + d.my_leads_due.length + d.approvals_waiting.length === 0;
   return (<div><h2 className="pt">{greet}, {first}.</h2><p className="sub">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} — your personal queue. The business dashboard is one click over; this page is just yours.</p>
     {d.timesheet_alert && <div className="card" style={{ marginBottom: 14, borderLeft: "4px solid #b45309" }}><b>⏱ Your timesheet for the week of {d.timesheet_alert.week_of} is missing.</b> <span className="muted">Log the total here, or open Ops Console → Timesheets for the per-day grid.</span>
@@ -3071,7 +3076,7 @@ function Pulse({ openLead }: any) {
   useEffect(() => { api("/api/activity").then(r => setEvs(r.events)).catch(() => {}); }, []);
   return (<div><h2 className="pt">Pulse</h2><p className="sub">Everything happening in the business, as it happens — every lead, proposal, signature and decision in one stream.</p>
     <div className="card" style={{ padding: "6px 14px" }}>{evs.length === 0 && <p className="muted">No activity yet.</p>}
-      {evs.map((e: any) => <div key={e.id} className="pulseRow" onClick={() => openLead(e.lead_id)}><span className="pulseIco">{EV_ICON[e.event_type] || "•"}</span><div style={{ flex: 1 }}><b>{e.contact_name || "Lead"}</b> <span className="muted">· {e.service_requested || ""}</span><br /><span>{e.event_type.replaceAll("_", " ")}{e.from_state ? ` ${e.from_state.replaceAll("_", " ")} → ${e.to_state.replaceAll("_", " ")}` : ""}</span> <span className="muted">— {e.actor_name || "system"}</span></div><span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{relTime(e.created_at)}</span></div>)}
+      {evs.map((e: any) => <div key={e.id} className="pulseRow" onClick={() => openLead(e.lead_id)}><span className="pulseIco"><Ico n={EV_ICON[e.event_type] || "flag"} s={15} /></span><div style={{ flex: 1 }}><b>{e.contact_name || "Lead"}</b> <span className="muted">· {e.service_requested || ""}</span><br /><span>{e.event_type.replaceAll("_", " ")}{e.from_state ? ` ${e.from_state.replaceAll("_", " ")} → ${e.to_state.replaceAll("_", " ")}` : ""}</span> <span className="muted">— {e.actor_name || "system"}</span></div><span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{relTime(e.created_at)}</span></div>)}
     </div></div>);
 }
 
@@ -3325,8 +3330,8 @@ function WorkQueue({ openLead, openJob, go, me }: any) {
   const doneQuick = async (i: any) => { if (i.type === "callback") await api(`/api/callbacks/${i.callback_id}/done`, { method: "POST", body: {} }); load(); };
   const assignMine = async (i: any) => { if (!me?.id || !i.lead_id) return; await api("/api/queue/bulk", { method: "POST", body: { lead_ids: [i.lead_id], action: "assign", assignee_id: me.id } }); setQ((prev: any) => prev ? { ...prev, items: prev.items.filter((x: any) => x.id !== i.id), total: Math.max(0, prev.total - 1) } : prev); toast("Assigned to you — it's off the untouched pile ✓"); };
   if (!q) return <p className="muted">Loading your pile…</p>;
-  const LBL: Record<string, string> = { proposal_draft: "📝 Proposal", proposal_review: "✋ Proposal approval", proposal_send: "✉ Proposal ready", handoff_failed: "⚠ Handoff failed", approval: "✋ Approval", callback: "📞 Callback", followup_overdue: "⏰ Overdue", lead_untouched: "🆕 Untouched", proposal_viewed: "👁 Viewed, unsigned", inbox: "✉ Inbox", proposal_cold: "🧊 Going cold", job_crew: "👷 Needs crew", paperwork: "📄 Paperwork", field_report: "📋 Field report", timesheet: "⏱ Timesheet" };
-  return (<div><h2 className="pt">Work Queue</h2><p className="sub">Everything that needs a human, worst-first — leads, email, approvals, jobs, paperwork. Work it to zero. <span className="muted">Keys: J/K move · Enter open</span></p>
+  const LBL: Record<string, string> = { proposal_draft: "Proposal", proposal_review: "Proposal approval", proposal_send: "Proposal ready", handoff_failed: "Handoff failed", approval: "Approval", callback: "Callback", followup_overdue: "Overdue", lead_untouched: "Untouched", proposal_viewed: "Viewed, unsigned", inbox: "Inbox", proposal_cold: "Going cold", job_crew: "Needs crew", paperwork: "Paperwork", field_report: "Field report", timesheet: "Timesheet" };
+  return (<div><h2 className="pt">Work Queue</h2><p className="sub">Worst first. <span className="muted">Keys: J/K move · Enter open</span></p>
     {selItems.length > 0 && <div className="card" style={{ padding: "10px 14px", marginBottom: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", background: "#f0fdf4" }}><b>{selItems.length} selected</b><select id="bulkAssign" style={{ width: 180 }} defaultValue=""><option value="">Assign to…</option>{team.filter((u: any) => u.permissions?.leads_scope !== "none").map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}</select><button className="btn small" onClick={() => { const v = (document.getElementById("bulkAssign") as HTMLSelectElement).value; if (v) bulk("assign", { assignee_id: v }); else setBulkMsg("Pick a person to assign to first."); }}>Assign</button><button className="btn ghost small" onClick={() => bulk("snooze", { days: 1 })}>Snooze 1d</button><button className="btn ghost small" onClick={() => bulk("snooze", { days: 3 })}>Snooze 3d</button><button className="btn ghost small" onClick={() => bulk("task", { title: "Follow up (bulk from queue)" })}>+ Follow-up task</button><button className="btn ghost small" onClick={() => setSel(new Set())}>Clear</button>{bulkMsg && <span className="muted">{bulkMsg}</span>}</div>}
     <div className="rowflex" style={{ marginBottom: 10 }}><button className={`chip ${typeF === "all" ? "on" : ""}`} onClick={() => setTypeF("all")}>All ({q.total})</button>{Object.entries(q.by_type || {}).map(([t, c]: any) => <button key={t} className={`chip ${typeF === t ? "on" : ""}`} onClick={() => setTypeF(t)}>{LBL[t] || t} ({c})</button>)}<button className="btn ghost small" onClick={load}>↻ Refresh</button><button className="chip" title="Single-key shortcuts in the queue (WCAG 2.1.4 — turn them off any time)" onClick={() => { const v = !keysOn; setKeysOn(v); try { localStorage.setItem("wp_keys", v ? "on" : "off"); } catch { /* private mode */ } }}>⌨ J/K shortcuts: {keysOn ? "on" : "off"}</button></div>
     {items.length === 0 && <div className="card" style={{ textAlign: "center", padding: 34 }}><div style={{ fontSize: 34 }}>🎉</div><h3 style={{ margin: "8px 0 4px" }}>Zero. The pile is clear.</h3><p className="muted">Nothing is waiting on anyone. New leads, mail, and due follow-ups land here the moment they exist.</p></div>}
@@ -3899,8 +3904,8 @@ function InspectionsKpiWidget({ go }: any) {
       {tile("⏰", "Overdue", d.overdue, d.overdue > 0 ? R : N)}
       {tile("🛠️", "Open actions", d.open_actions, d.open_actions > 0 ? A : N)}
       {tile("📄", "Reports pending", d.reports_pending, d.reports_pending > 0 ? A : N)}
-      {tile("✅", "Closed · 30 days", d.closed_30d, P)}
-      {tile("🎯", "Pass rate · 30 days", d.pass_rate_30d == null ? "—" : d.pass_rate_30d + "%", G)}
+      {tile("checksq", "Closed · 30 days", d.closed_30d, P)}
+      {tile("target", "Pass rate · 30 days", d.pass_rate_30d == null ? "—" : d.pass_rate_30d + "%", G)}
     </div>
   </div>;
 }
@@ -4842,7 +4847,7 @@ function CalendarView({ openLead, embedded }: any) {
   const y = cur.getFullYear(), m = cur.getMonth(); const first = new Date(y, m, 1).getDay(); const days = new Date(y, m + 1, 0).getDate();
   const cells: any[] = [...Array(first).fill(null), ...[...Array(days)].map((_, i) => i + 1)];
   const dstr = (d: number) => `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  const KINDS: Record<string, [string, string]> = { task: ["✅", "Task"], task_done: ["☑️", "Task done"], callback: ["📞", "Callback"], schedule: ["👷", "Crew on site"], followup: ["🔁", "Follow-up"], visit: ["📍", "Site visit"], job: ["🛠", "Job starts"], work_order: ["🔨", "Work order"] };
+  const KINDS: Record<string, [string, string]> = { task: ["checksq", "Task"], task_done: ["☑️", "Task done"], callback: ["📞", "Callback"], schedule: ["👷", "Crew on site"], followup: ["🔁", "Follow-up"], visit: ["📍", "Site visit"], job: ["🛠", "Job starts"], work_order: ["🔨", "Work order"] };
   const visible = evs.filter(e => (showDone || e.kind !== "task_done") && (kindF === "all" || e.kind === kindF || (kindF === "task" && e.kind === "task_done")));
   const byDay = (d: number) => visible.filter(e => e.date === dstr(d));
   const dayList = visible.filter(e => e.date === sel).sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99") || (KINDS[a.kind]?.[1] || "").localeCompare(KINDS[b.kind]?.[1] || ""));
@@ -5310,8 +5315,8 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
   // a fixed top bar with category dropdowns when the workspace chooses it.
   const topNav = (user as any).nav_layout === "topbar";
   const NAV_MODEL: any[] = [
-    { id: "work", label: "Work", items: [{ v: "dashboard", short: "🏠", label: "Home" }, { v: "queue", short: "🗂", label: "Work Queue" }, { v: "myday", short: "☀️", label: "My Day" }, { v: "inbox", short: "💬", label: "Inbox" }, { v: "planner", short: "✅", label: "Tasks", tab: "tasks" }] },
-    { id: "pipe", label: "Pipeline", items: [{ v: "leads", short: "🎯", label: "Leads" }, { v: "customers", short: "👥", label: "Customers" }, { v: "proposals", short: "📄", label: "Proposals" }, { v: "approvals", short: "🖊", label: "Approvals", cnt: pending || undefined }, { v: "opportunities", short: "💼", label: "Opportunities" }] },
+    { id: "work", label: "Work", items: [{ v: "dashboard", short: "🏠", label: "Home" }, { v: "queue", short: "🗂", label: "Work Queue" }, { v: "myday", short: "☀️", label: "My Day" }, { v: "inbox", short: "💬", label: "Inbox" }, { v: "planner", short: "checksq", label: "Tasks", tab: "tasks" }] },
+    { id: "pipe", label: "Pipeline", items: [{ v: "leads", short: "target", label: "Leads" }, { v: "customers", short: "👥", label: "Customers" }, { v: "proposals", short: "📄", label: "Proposals" }, { v: "approvals", short: "🖊", label: "Approvals", cnt: pending || undefined }, { v: "opportunities", short: "💼", label: "Opportunities" }] },
     { id: "ops", label: "Operations", items: [{ v: "projects", short: "🔧", label: "Projects" }, { v: "planner", short: "🗓", label: "Schedule", tab: "calendar" }, { v: "ops", short: "🖥", label: "Ops Console" }, { v: "integrity", short: "🛡", label: "Integrity Center" }] },
     { id: "growth", label: "Growth", items: [{ v: "campaigns", short: "📣", label: "Campaigns" }, { v: "demand", short: "🔍", label: "Demand Gap" }, { v: "pulse", short: "📊", label: "Pulse" }, { v: "handoffs", short: "🤝", label: "Handoffs" }, { v: "library", short: "📚", label: "Library" }, { v: "imports", short: "📥", label: "Import CSV" }] },
     { id: "insights", label: "Insights", items: [{ v: "reports", short: "📈", label: "Reports" }] },

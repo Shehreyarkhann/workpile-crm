@@ -1402,3 +1402,39 @@ aside .cnt { background:#f59e0b; color:#231a00; }
   .ds-pipe { overflow-x:auto; } .ds-pipe > button { min-width:128px; }
   .cx-board { grid-auto-columns:82vw; }
 }
+
+/* ============ v123 DESIGN SYSTEM — rollout 2 (Leads, Proposals, Queue, Home) ============ */
+/* chips: one filter language everywhere */
+.chips { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+.chip { background:#fff; border:1px solid var(--ds-line); color:var(--ds-ink); border-radius:8px; padding:6px 11px; font-size:12.5px; font-weight:600; cursor:pointer; line-height:1.25; }
+.chip:hover { background:var(--ds-hover); }
+.chip.on { background:var(--ds-deep); border-color:var(--ds-deep); color:#fff; }
+/* status: dot + word, never a tinted pill */
+.st { background:none !important; padding:0 !important; font-size:12.5px; font-weight:650; display:inline-flex; align-items:center; gap:6px; text-transform:capitalize; }
+.st::before { content:""; width:7px; height:7px; border-radius:99px; background:#94a89b; flex-shrink:0; }
+.st.pass { color:var(--ds-pine); } .st.pass::before { background:var(--ds-pine); }
+.st.warn { color:#b45309; } .st.warn::before { background:#f59e0b; }
+.st.fail { color:#b91c1c; } .st.fail::before { background:#dc2626; }
+/* KPI tiles (Home): flat like everything else */
+.kpiTile { border:1px solid var(--ds-line); border-radius:12px; box-shadow:var(--ds-shadow); }
+.kpiTile::before { display:none; }
+.kpiTile:hover { transform:none; box-shadow:var(--ds-shadow); }
+.kpi { border:1px solid var(--ds-line); border-radius:12px; box-shadow:var(--ds-shadow); background:#fff; }
+.finIc { background:none !important; width:auto !important; height:auto !important; color:var(--ds-pine); display:inline-flex; }
+.finCard { border:1px solid var(--ds-line); border-radius:12px; box-shadow:var(--ds-shadow); }
+/* leads board pipeline flow: monochrome segments, WON is pine */
+.pipeSeg { background:#fff !important; border:1px solid var(--ds-line) !important; color:var(--ds-ink) !important; font-weight:600; }
+.pipeSeg.seg-WON { background:var(--ds-deep) !important; color:#fff !important; border-color:var(--ds-deep) !important; }
+/* bare tables inside cards (Leads and friends) */
+.card > table { border-collapse:collapse; width:100%; }
+.card > table th { font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--ds-faint); font-weight:700; text-align:left; padding:9px 10px; border-bottom:1px solid var(--ds-line); }
+.card > table td { padding:11px 10px; border-bottom:1px solid var(--ds-line2); font-size:13.5px; }
+.card > table tbody tr.clickable:hover { background:var(--ds-hover); }
+.card > table tbody tr:last-child td { border-bottom:0; }
+/* work queue rows */
+.qRow { padding:12px 14px; margin-bottom:8px; display:flex; gap:12px; align-items:center; }
+.qBadge { background:#eef3ef !important; color:var(--ds-ink) !important; border-radius:6px; font-weight:650; }
+.wTitle { display:inline-flex; align-items:center; gap:7px; }
+.wTitle svg { color:var(--ds-pine); }
+.upIc { color:var(--ds-pine); display:inline-flex; }
+.pulseIco { color:var(--ds-pine); display:inline-flex; }
