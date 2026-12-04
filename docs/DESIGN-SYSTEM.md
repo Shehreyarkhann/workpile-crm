@@ -56,5 +56,11 @@ Linear / Stripe Dashboard / Notion — quiet, dense, monochrome-first.
 - v125: JobDetail, Inbox, Planner + app-wide sweep — chain strip, tabs
   and section headers de-emoji'd, calendar/inspection/agent-step icons
   moved to the icon set, empty states plain.
-- Remaining: Settings detail pass, Automations tiles, Ops Console,
-  Reports — same tokens, page by page, screenshots before/after each.
+- v126: Settings cards (the 2270–2396 band the v125 sweep skipped),
+  Copilot, Ops Console, Reports — funnel bars to a monochrome pine
+  scale, "· new" KPI tags dropped, server insight strings de-emoji'd,
+  file/pulse/payment glyphs to the icon set, sub copy trimmed.
+- Every app page has now had a design-system pass. The landing /
+  marketing surface (SiteHome, Landing, snapshots) is intentionally
+  untouched by the sweeps — it changes only through the
+  screenshots-first approval flow.
