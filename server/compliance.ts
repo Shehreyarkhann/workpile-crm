@@ -521,6 +521,7 @@ export function createWorkProposal(ws: string, userId: string, obligationId: str
   const pnum = (db.prepare("SELECT COALESCE(MAX(number),1000) m FROM proposals WHERE workspace_id=?").get(ws) as any).m + 1;
   const propId = uid("prop");
   db.prepare("INSERT INTO proposals (id,workspace_id,lead_id,version,status,line_items,total,margin_band,win_prob_band,created_at,number) VALUES (?,?,?,1,'draft',?,?, 'in_band','standard',?,?)").run(propId, ws, leadId, JSON.stringify(items), price, now(), pnum);
+  try { db.prepare("INSERT INTO cmp_links (id,workspace_id,obligation_id,component_id,facility_id,lead_id,proposal_id,stage,created_at,updated_at) VALUES (?,?,?,?,?,?,?, 'proposed', ?, ?)").run(uid("clk"), ws, v.id, v.component_id || null, v.facility_id || null, leadId, propId, now(), now()); } catch { /* links table optional */ }
   const failedNote = v.last_event?.description ? ` Found: ${v.last_event.description}` : "";
   recordCmpEvent(ws, { facility_id: v.facility_id, tank_id: v.tank_id, component_id: v.component_id, obligation_id: v.id, event_type: "note", event_date: new Date().toISOString().slice(0, 10), description: `Proposal #${pnum} created for additional work: ${workTitle} — $${Math.round(price).toLocaleString()}.${failedNote}` }, userId);
   return { proposal_id: propId, lead_id: leadId, number: pnum, total: price, title: workTitle };
@@ -616,4 +617,61 @@ export function queueComplianceCards(ws: string): any[] {
   const views = obs.map(o => obligationView2(o, todayIso)).filter(v => v.status === "failed" || v.status === "overdue");
   views.sort((a, b) => (a.status === b.status ? String(a.next_due).localeCompare(String(b.next_due)) : a.status === "failed" ? -1 : 1));
   return views.slice(0, 6).map(v => ({ id: "q_cmp_" + v.id, type: "compliance", score: v.status === "failed" ? 68 : 60, title: `${v.status === "failed" ? "Failed test — repair open" : "Compliance overdue"} — ${v.name}`, subtitle: `${v.client_name} · ${v.facility_name} · ${v.tank_label} · ${v.component_label} · due ${v.next_due}`, primary: { kind: "open_compliance", label: "Open compliance" } }));
+}
+
+// ---------- v144: closed-loop sync — compliance fix -> proposal -> project -> WO -> recorded ----------
+try { db.exec(`CREATE TABLE IF NOT EXISTS cmp_links (id TEXT PRIMARY KEY, workspace_id TEXT, obligation_id TEXT, component_id TEXT, facility_id TEXT, lead_id TEXT, proposal_id TEXT, job_id TEXT, work_order_id TEXT, stage TEXT DEFAULT 'proposed', created_at TEXT, updated_at TEXT)`); } catch { /* exists */ }
+export function linkStage(ws: string, link: any): { stage: string; job: any; proposal: any } {
+  const proposal = link.proposal_id ? db.prepare("SELECT * FROM proposals WHERE id=?").get(link.proposal_id) as any : null;
+  const job = db.prepare("SELECT * FROM jobs WHERE workspace_id=? AND proposal_id=? ORDER BY created_at LIMIT 1").get(ws, link.proposal_id) as any;
+  if (link.stage === "recorded" || link.stage === "lost") return { stage: link.stage, job, proposal };
+  if (proposal && ["declined", "expired"].includes(proposal.status)) return { stage: "lost", job, proposal };
+  if (job) {
+    const wos = db.prepare("SELECT * FROM work_orders WHERE job_id=?").all(job.id) as any[];
+    const doneStages = ["WORK_COMPLETED", "DOCUMENTATION_PENDING", "READY_TO_INVOICE", "INVOICED", "CLOSED"];
+    const allDone = wos.length > 0 && wos.every(w => ["completed", "cancelled"].includes(w.status));
+    if (allDone || doneStages.includes(job.stage)) return { stage: "work_done", job, proposal };
+    if (wos.some(w => w.status === "in_progress") || ["SCHEDULED", "IN_PROGRESS"].includes(job.stage)) return { stage: "in_progress", job, proposal };
+    return { stage: "won", job, proposal };
+  }
+  if (proposal && proposal.status !== "draft") return { stage: "sent", job, proposal };
+  return { stage: "proposed", job, proposal };
+}
+const STAGE_ORDER = ["proposed", "sent", "won", "in_progress", "work_done", "recorded"];
+export function syncComplianceLinks(): { advanced: number; recorded: number } {
+  let advanced = 0, recorded = 0;
+  const links = db.prepare("SELECT * FROM cmp_links WHERE stage NOT IN ('recorded','lost')").all() as any[];
+  for (const link of links) {
+    const ws = link.workspace_id;
+    const { stage, job, proposal } = linkStage(ws, link);
+    if (stage === "lost") { db.prepare("UPDATE cmp_links SET stage='lost', updated_at=? WHERE id=?").run(now(), link.id); const v = link.obligation_id ? (() => { const o = db.prepare("SELECT * FROM cmp_obligations WHERE id=?").get(link.obligation_id) as any; return o ? obligationView2(o, new Date().toISOString().slice(0, 10)) : null; })() : null; notifyOwners(ws, "compliance_fix_lost", "Fix proposal lost — the compliance item is open again", `${v ? `${v.client_name} · ${v.facility_name} · ${v.name}` : "A compliance fix"} — the proposal was ${proposal?.status}, so the item needs a new plan.`); advanced++; continue; }
+    if (stage === "work_done" && job) {
+      const wos = db.prepare("SELECT * FROM work_orders WHERE job_id=? AND status='completed' ORDER BY completed_at DESC").all(job.id) as any[];
+      const wo = wos[0];
+      const ob = db.prepare("SELECT * FROM cmp_obligations WHERE id=?").get(link.obligation_id) as any;
+      const comp = ob ? db.prepare("SELECT * FROM cmp_components WHERE id=?").get(ob.component_id) as any : null;
+      const tank = comp ? db.prepare("SELECT * FROM cmp_tanks WHERE id=?").get(comp.tank_id) as any : null;
+      const evId = recordCmpEvent(ws, { facility_id: link.facility_id || tank?.facility_id || null, tank_id: tank?.id || null, component_id: comp?.id || null, obligation_id: link.obligation_id, event_type: "repair", event_date: new Date().toISOString().slice(0, 10), description: `Corrective work completed — ${job.project_no}${wo ? ` · WO: ${wo.title}` : ""}. Recorded automatically from the completed project; the failure is cleared. A passing retest, when performed, records the same way.`, job_id: job.id, work_order_id: wo?.id || null });
+      db.prepare("UPDATE cmp_links SET stage='recorded', job_id=?, work_order_id=?, updated_at=? WHERE id=?").run(job.id, wo?.id || null, now(), link.id);
+      const v = ob ? obligationView2(ob, new Date().toISOString().slice(0, 10)) : null;
+      notifyOwners(ws, "compliance_fix_recorded", "Compliance fix completed & recorded", `${v ? `${v.client_name} · ${v.facility_name} · ${v.name}` : "A compliance fix"} — the work is done (${job.project_no}) and the repair is on the compliance record. ${v && v.status === "overdue" ? "A retest is still outstanding — the item shows overdue until a passing result is recorded." : ""}`);
+      recorded++; advanced++;
+      continue;
+    }
+    if (STAGE_ORDER.indexOf(stage) > STAGE_ORDER.indexOf(link.stage)) {
+      db.prepare("UPDATE cmp_links SET stage=?, job_id=?, updated_at=? WHERE id=?").run(stage, job?.id || link.job_id, now(), link.id);
+      if (stage === "won" && job) { const ob = db.prepare("SELECT * FROM cmp_obligations WHERE id=?").get(link.obligation_id) as any; const v = ob ? obligationView2(ob, new Date().toISOString().slice(0, 10)) : null; notifyOwners(ws, "compliance_fix_won", "Compliance fix proposal won", `${v ? `${v.client_name} · ${v.facility_name} · ${v.name}` : "A compliance fix"} is now project ${job.project_no} — completion will record itself on the compliance record.`); }
+      advanced++;
+    }
+  }
+  return { advanced, recorded };
+}
+export function complianceLinks(ws: string): any[] {
+  const links = db.prepare("SELECT * FROM cmp_links WHERE workspace_id=? ORDER BY created_at DESC LIMIT 30").all(ws) as any[];
+  return links.map(l => {
+    const { stage, job, proposal } = linkStage(ws, l);
+    const ob = l.obligation_id ? db.prepare("SELECT * FROM cmp_obligations WHERE id=?").get(l.obligation_id) as any : null;
+    const v = ob ? obligationView2(ob, new Date().toISOString().slice(0, 10)) : null;
+    return { id: l.id, stage, stored_stage: l.stage, obligation_id: l.obligation_id, name: v?.name, client_name: v?.client_name, facility_name: v?.facility_name, facility_id: l.facility_id, tank_label: v?.tank_label, component_label: v?.component_label, obligation_status: v?.status, proposal_number: proposal?.number, proposal_status: proposal?.status, lead_id: l.lead_id, job_id: job?.id || l.job_id, project_no: job?.project_no, job_stage: job?.stage, created_at: l.created_at };
+  });
 }
