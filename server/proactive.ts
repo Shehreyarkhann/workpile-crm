@@ -39,7 +39,7 @@ async function fire(ws: string, trigger: Trigger, instruction: string, steps: St
   // awaiting_approval. Previously a single gated step froze the whole run.
   await runExecution(ws, id);
   const ex = db.prepare("SELECT status FROM agent_executions WHERE id=?").get(id) as any;
-  notifyOwners(ws, "agent.proactive", "🤖 Your operator prepared work", `${note} Open the Agent panel to ${ex?.status === "awaiting_approval" ? "review and approve it" : "see what it did"}.`);
+  notifyOwners(ws, "agent.proactive", "Your operator prepared work", `${note} Open the Agent panel to ${ex?.status === "awaiting_approval" ? "review and approve it" : "see what it did"}.`);
   return true;
 }
 

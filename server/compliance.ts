@@ -506,6 +506,7 @@ export function relatedForFacility(ws: string, facId: string): any {
 export function createWorkProposal(ws: string, userId: string, obligationId: string, opts: { title?: string; price?: number } = {}): any {
   const v = (() => { const o = db.prepare("SELECT * FROM cmp_obligations WHERE id=? AND workspace_id=?").get(obligationId, ws) as any; return o ? obligationView2(o, new Date().toISOString().slice(0, 10)) : null; })();
   if (!v) return null;
+  ensurePriceBook(ws);
   const workTitle = opts.title || `Corrective work — ${v.name} (${v.tank_label} · ${v.component_label})`;
   const price = Number(opts.price ?? priceFor(ws, v.name)) || 0;
   // contact + lead for the compliance client
