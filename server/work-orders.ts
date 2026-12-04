@@ -12,6 +12,8 @@ try { db.exec("ALTER TABLE work_orders ADD COLUMN est_hours REAL"); } catch { /*
 try { db.exec("ALTER TABLE work_orders ADD COLUMN percent_complete INTEGER DEFAULT 0"); } catch { /* exists */ }
 try { db.exec("ALTER TABLE work_orders ADD COLUMN depends_on_id TEXT"); } catch { /* exists */ }
 try { db.exec("ALTER TABLE work_orders ADD COLUMN photo_rule TEXT"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE work_orders ADD COLUMN lat REAL"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE work_orders ADD COLUMN lng REAL"); } catch { /* exists */ }
 db.exec(`CREATE TABLE IF NOT EXISTS wo_time_entries (
   id TEXT PRIMARY KEY, workspace_id TEXT, work_order_id TEXT, user_id TEXT, worker_id TEXT,
   labor_class_id TEXT, rate REAL DEFAULT 0, hours REAL, work_date TEXT, note TEXT,
@@ -56,10 +58,10 @@ export function listWorkOrders(ws: string, jobId: string): any[] {
 export function createWorkOrder(ws: string, job: any, actor: string, input: any): any {
   const seq = Number((db.prepare("SELECT COALESCE(MAX(seq),0) m FROM work_orders WHERE job_id=?").get(job.id) as any).m) + 1;
   const id = uid("wo");
-  db.prepare(`INSERT INTO work_orders (id,workspace_id,job_id,seq,title,description,status,pm_id,scheduled_start,scheduled_end,location,notes,created_by,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  db.prepare(`INSERT INTO work_orders (id,workspace_id,job_id,seq,title,description,status,pm_id,scheduled_start,scheduled_end,location,notes,created_by,created_at,updated_at,lat,lng)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(id, ws, job.id, seq, String(input.title || "Work order").slice(0, 160), String(input.description || ""), WO_STATUSES.includes(input.status) ? input.status : "planned",
-      input.pm_id || null, input.scheduled_start || null, input.scheduled_end || null, String(input.location || ""), String(input.notes || ""), actor, now(), now());
+      input.pm_id || null, input.scheduled_start || null, input.scheduled_end || null, String(input.location || ""), String(input.notes || ""), actor, now(), now(), job.lat ?? null, job.lng ?? null);
   if (Array.isArray(input.crew)) for (const c of input.crew) {
     if (!c?.worker_id && !c?.user_id) continue;
     try { db.prepare("INSERT INTO work_order_crew (id,workspace_id,work_order_id,worker_id,user_id) VALUES (?,?,?,?,?)").run(uid("woc"), ws, id, c.worker_id || null, c.user_id || null); } catch { /* dup */ }

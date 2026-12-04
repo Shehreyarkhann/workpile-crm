@@ -34,6 +34,7 @@ import { cleanupPreview, cleanupApply, insights, insightsV2, reactivateStale, sc
 import { emitEvent, EVENTS } from "./integrations.ts";
 import { queueAndDeliver, notify, notifyOwners, emailConfigured, smsConfigured } from "./comms.ts";
 import { weekStartOf, ensureWeek, chaseRow, sumDays } from "./timesheets.ts";
+import { geocodeLead, haversineMi, propagateFromJob } from "./geo.ts";
 import { touchLead, UNTOUCHED_WHERE } from "./touch.ts";
 import { rateFor, logTime, jobLabor, DEFAULT_CLASSES, resolveWorker, listWorkers } from "./labor.ts";
 import { ensureDay, chaseReport, todayStr } from "./fieldreports.ts";
@@ -608,7 +609,7 @@ app.get("/api/leads", requireAuth, (req: any, res) => { ensureNumbers(req.user.w
   if (req.query.paged) { const total = rows.length; const page = Math.max(1, Number(req.query.page) || 1), size = Math.min(200, Math.max(5, Number(req.query.page_size) || 50)); return res.json({ items: rows.slice((page - 1) * size, page * size), total, page, pages: Math.max(1, Math.ceil(total / size)) }); }
   res.json(rows);
 });
-app.post("/api/leads", requireAuth, (req: any, res) => { const r = createLead(req.user.workspace_id, req.user.id, req.body); res.status(r.duplicate ? 200 : 201).json(r); });
+app.post("/api/leads", requireAuth, (req: any, res) => { const r = createLead(req.user.workspace_id, req.user.id, req.body); if (r?.lead?.id) geocodeLead(r.lead.id); res.status(r.duplicate ? 200 : 201).json(r); });
 app.get("/api/leads/:id", requireAuth, (req: any, res) => {
   const l = db.prepare("SELECT * FROM leads WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
   if (!l) return res.status(404).json({ error: { code: "not_found" } });
@@ -1478,7 +1479,8 @@ app.get("/api/work-orders/:id", requireAuth, modGate("jobs"), (req: any, res) =>
   const time_entries = (db.prepare("SELECT * FROM wo_time_entries WHERE workspace_id=? AND work_order_id=? ORDER BY COALESCE(work_date, started_at, created_at) DESC").all(req.user.workspace_id, wo.id) as any[]).map(r => ({ ...r, person_name: personName(r), cost: r.hours ? Math.round(r.hours * (r.rate || 0) * 100) / 100 : null }));
   const materials_list = db.prepare("SELECT * FROM wo_materials WHERE workspace_id=? AND work_order_id=? ORDER BY created_at").all(req.user.workspace_id, wo.id);
   const checklist_items = db.prepare("SELECT * FROM wo_checklist WHERE workspace_id=? AND work_order_id=? ORDER BY sort, created_at").all(req.user.workspace_id, wo.id);
-  res.json({ ...decorateWO(req.user.workspace_id, wo), files, photo_gate: photoGateForWO(req.user.workspace_id, wo), time_entries, materials_list, checklist_items });
+  const checkins = db.prepare("SELECT * FROM field_checkins WHERE workspace_id=? AND entity_type='work_order' AND entity_id=? ORDER BY created_at DESC LIMIT 10").all(req.user.workspace_id, wo.id);
+  res.json({ ...decorateWO(req.user.workspace_id, wo), files, photo_gate: photoGateForWO(req.user.workspace_id, wo), time_entries, materials_list, checklist_items, checkins });
 });
 app.patch("/api/work-orders/:id", requireAuth, modGate("jobs", "edit"), (req: any, res) => {
   const wo = db.prepare("SELECT * FROM work_orders WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
@@ -2783,7 +2785,7 @@ app.post("/api/public/backlog-audit", (req: any, res) => { const rows = Array.is
 app.get("/audit", (_req: any, res) => { res.setHeader("Content-Type", "text/html"); res.send(AUDIT_PAGE); });
 app.get("/api/admin/activation", requireAuth, requirePlatformAdmin, (_req: any, res) => { const wss = db.prepare("SELECT id, name, plan, created_at FROM workspaces ORDER BY created_at").all() as any[]; const M = ["has_leads", "has_proposals", "has_decided_approval", "has_jobs", "has_won", "has_team"]; const rows = wss.map(w => { const c = (sql: string) => (db.prepare(sql).get(w.id) as any)?.c || 0; return { workspace: w.name, plan: w.plan, has_leads: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=?") > 0, has_proposals: c("SELECT COUNT(*) c FROM proposals WHERE workspace_id=?") > 0, has_decided_approval: c("SELECT COUNT(*) c FROM approvals WHERE workspace_id=? AND decision IS NOT NULL") > 0, has_jobs: c("SELECT COUNT(*) c FROM jobs WHERE workspace_id=?") > 0, has_won: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=? AND state='WON'") > 0, has_team: c("SELECT COUNT(*) c FROM users WHERE workspace_id=?") > 1 }; }); const summary: any = {}; for (const m of M) summary[m] = rows.length ? Math.round(1000 * rows.filter(r => (r as any)[m]).length / rows.length) / 10 : 0; res.json({ workspaces: rows, milestone_pct: summary }); });
 app.get("/api/metrics/periods", requireAuth, (req: any, res) => { const ws = req.user.workspace_id; const dow = (new Date().getUTCDay() + 6) % 7; const monday = new Date(Date.now() - dow * 86400000); monday.setUTCHours(0, 0, 0, 0); const thisStart = monday.toISOString(); const lastStart = new Date(monday.getTime() - 7 * 86400000).toISOString(); const win = (a: string, b: string | null) => { const c = (sql: string, ...p: any[]) => (db.prepare(sql).get(...p) as any)?.v || 0; const cond = (col: string) => b ? `${col}>=? AND ${col}<?` : `${col}>=?`; const args = b ? [ws, a, b] : [ws, a]; return { leads_created: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND ${cond("created_at")}`, ...args), proposals_sent: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND ${cond("sent_at")}`, ...args), proposals_live: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='live' AND ${cond("sent_at")}`, ...args), proposals_test_mode: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='test' AND ${cond("sent_at")}`, ...args), won: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND state='WON' AND ${cond("updated_at")}`, ...args), jobs_created: c(`SELECT COUNT(*) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args), signed_value: c(`SELECT COALESCE(SUM(value),0) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args) }; }; res.json({ this_week: win(thisStart, null), last_week: win(lastStart, thisStart), week_start: thisStart, note: "Event counts by timestamp in each window (Mon–Sun UTC). Won is counted when the lead entered WON (updated_at); signed value sums jobs created in the window." }); });
-export const APP_VERSION = "v127";
+export const APP_VERSION = "v128";
 app.get("/api/health/deep", (_req: any, res) => { let dbOk = true; try { db.prepare("SELECT 1").get(); } catch { dbOk = false; } res.json({ ok: dbOk, db: dbOk ? "ok" : "error", version: APP_VERSION, jobs: jobStats(), outbox_pending: outboxPending(), time: now() }); });
 app.get("/api/admin/platform", requireAuth, requirePlatformAdmin, (_req: any, res) => { res.json({ workspaces: (db.prepare("SELECT COUNT(*) c FROM workspaces").get() as any).c, users: (db.prepare("SELECT COUNT(*) c FROM users").get() as any).c, jobs: jobStats(), outbox_pending: outboxPending(), dead_jobs: db.prepare("SELECT id, kind, attempts, last_error, created_at FROM background_jobs WHERE status='dead' ORDER BY created_at DESC LIMIT 10").all(), dead_deliveries: (db.prepare("SELECT COUNT(*) c FROM outcome_deliveries WHERE last_status IN ('dead','dead_letter','failed') AND superseded_at IS NULL").get() as any).c }); });
 app.post("/api/admin/impersonate", requireAuth, requirePlatformAdmin, (req: any, res) => {
@@ -3642,6 +3644,7 @@ app.patch("/api/leads/:id", requireAuth, (req: any, res) => {
   for (const f of fields) if (req.body[f] !== undefined) { sets.push(`${f}=?`); vals.push(req.body[f]); }
   if (req.body.contact) { const c = req.body.contact; db.prepare("UPDATE contacts SET name=COALESCE(?,name), phone=COALESCE(?,phone), email=COALESCE(?,email), address=COALESCE(?,address) WHERE id=?").run(c.name ?? null, c.phone ?? null, c.email ?? null, c.address ?? null, l.contact_id); }
   if (sets.length) { sets.push("updated_at=?"); vals.push(now(), l.id); db.prepare(`UPDATE leads SET ${sets.join(",")} WHERE id=?`).run(...vals); }
+  if (req.body.location !== undefined && String(req.body.location || "") !== String(l.location || "")) { db.prepare("UPDATE leads SET lat=NULL, lng=NULL WHERE id=?").run(l.id); geocodeLead(l.id); }
   if (req.body.owner_id) touchLead(req.user.workspace_id, l.id, "assign", req.user.id);
   audit(req.user.workspace_id, req.user.id, "lead.edit", "lead", l.id, req.body);
   res.json({ lead: leadView(db.prepare("SELECT * FROM leads WHERE id=?").get(l.id)) });
@@ -4054,8 +4057,65 @@ app.get("/api/field/home", requireAuth, (req: any, res) => {
   const wk = weekStartOf(new Date());
   const hours = db.prepare("SELECT COALESCE(SUM(hours),0) h FROM wo_time_entries WHERE workspace_id=? AND user_id=? AND work_date=?").get(ws, me, today) as any;
   const weekHours = db.prepare("SELECT COALESCE(SUM(hours),0) h FROM wo_time_entries WHERE workspace_id=? AND user_id=? AND work_date>=?").get(ws, me, wk) as any;
+  const qLat = Number(req.query.lat), qLng = Number(req.query.lng);
+  if (isFinite(qLat) && isFinite(qLng) && (qLat || qLng)) {
+    const coordRows = db.prepare(`SELECT w.id, COALESCE(w.lat, j.lat, ld.lat) clat, COALESCE(w.lng, j.lng, ld.lng) clng FROM work_orders w JOIN jobs j ON j.id=w.job_id JOIN leads ld ON ld.id=j.lead_id WHERE w.workspace_id=?`).all(ws) as any[];
+    const cmap = new Map(coordRows.map((r: any) => [r.id, r]));
+    for (const w of work_orders) { const c = cmap.get(w.id); if (c && c.clat != null) { w.distance_mi = haversineMi(qLat, qLng, c.clat, c.clng); w.site_lat = c.clat; w.site_lng = c.clng; } }
+  }
   res.json({ me: { id: me, name: req.user.name, role: req.user.role }, today, running, work_orders, jobs: [...jobMap.values()], tasks,
     report_today: report || null, report_yesterday_missing: !!(yReport && yReport.status === "missing"), hours_today: hours.h || 0, hours_week: weekHours.h || 0 });
+});
+
+
+app.get("/api/field/nearby", requireAuth, (req: any, res) => {
+  const ws = req.user.workspace_id, me = req.user.id;
+  const lat = Number(req.query.lat), lng = Number(req.query.lng);
+  const radius = Math.min(50, Math.max(0.1, Number(req.query.radius_mi) || 1));
+  if (!isFinite(lat) || !isFinite(lng) || (!lat && !lng)) return res.status(400).json({ error: { code: "bad_coords" } });
+  const items: any[] = [];
+  const wos = db.prepare(`SELECT w.*, COALESCE(w.lat, j.lat, l.lat) clat, COALESCE(w.lng, j.lng, l.lng) clng, j.project_no, l.service_requested, l.owner_id lead_owner, l.pm_id lead_pm, c.name customer, l.location lead_location
+    FROM work_orders w JOIN jobs j ON j.id=w.job_id JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id
+    WHERE w.workspace_id=? AND w.status NOT IN ('completed','cancelled')`).all(ws) as any[];
+  const crewMine = new Set((db.prepare("SELECT work_order_id FROM work_order_crew WHERE workspace_id=? AND user_id=?").all(ws, me) as any[]).map(r => r.work_order_id));
+  for (const w of wos) {
+    if (w.clat == null) continue;
+    const d = haversineMi(lat, lng, w.clat, w.clng);
+    if (d > radius) continue;
+    items.push({ kind: "work_order", id: w.id, job_id: w.job_id, title: w.title, display_no: woDisplayNo(db.prepare("SELECT * FROM jobs WHERE id=?").get(w.job_id), w.seq), customer: w.customer, service: w.service_requested, project_no: w.project_no, address: w.location || w.lead_location || "", status: w.status, scheduled_start: w.scheduled_start, distance_mi: d, mine: w.pm_id === me || crewMine.has(w.id), lat: w.clat, lng: w.clng });
+  }
+  const insps = db.prepare(`SELECT i.*, COALESCE(i.lat, w.lat, j.lat, l.lat) clat, COALESCE(i.lng, w.lng, j.lng, l.lng) clng, j.project_no, l.service_requested, c.name customer, l.location lead_location
+    FROM inspections i JOIN jobs j ON j.id=i.job_id JOIN leads l ON l.id=j.lead_id LEFT JOIN work_orders w ON w.id=i.work_order_id LEFT JOIN contacts c ON c.id=l.contact_id
+    WHERE i.workspace_id=? AND i.status IN ('scheduled','in_progress')`).all(ws) as any[];
+  for (const i of insps) {
+    if (i.clat == null) continue;
+    const d = haversineMi(lat, lng, i.clat, i.clng);
+    if (d > radius) continue;
+    items.push({ kind: "inspection", id: i.id, job_id: i.job_id, work_order_id: i.work_order_id, title: i.title, customer: i.customer, service: i.service_requested, project_no: i.project_no, address: i.lead_location || "", status: i.status, scheduled_start: i.scheduled_start, distance_mi: d, mine: i.inspector_id === me, lat: i.clat, lng: i.clng });
+  }
+  const jobs = db.prepare(`SELECT j.*, COALESCE(j.lat, l.lat) clat, COALESCE(j.lng, l.lng) clng, l.service_requested, l.owner_id lead_owner, l.pm_id lead_pm, c.name customer, l.location lead_location
+    FROM jobs j JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id
+    WHERE j.workspace_id=? AND j.stage<>'CLOSED'`).all(ws) as any[];
+  for (const j of jobs) {
+    if (j.clat == null) continue;
+    const d = haversineMi(lat, lng, j.clat, j.clng);
+    if (d > radius) continue;
+    items.push({ kind: "project", id: j.id, job_id: j.id, title: j.service_requested || "Project", customer: j.customer, service: j.service_requested, project_no: j.project_no, address: j.lead_location || "", status: j.stage, scheduled_start: j.scheduled_start, distance_mi: d, mine: j.lead_owner === me || j.lead_pm === me, lat: j.clat, lng: j.clng });
+  }
+  items.sort((a, b) => a.distance_mi - b.distance_mi);
+  res.json({ radius_mi: radius, count: items.length, items });
+});
+
+app.post("/api/field/checkin", requireAuth, (req: any, res) => {
+  const ws = req.user.workspace_id, b = req.body || {};
+  const et = b.entity_type === "inspection" ? "inspection" : "work_order";
+  const tbl = et === "inspection" ? "inspections" : "work_orders";
+  const row = db.prepare(`SELECT id FROM ${tbl} WHERE id=? AND workspace_id=?`).get(String(b.entity_id || ""), ws) as any;
+  if (!row) return res.status(404).json({ error: { code: "not_found" } });
+  const id = uid("chk");
+  db.prepare("INSERT INTO field_checkins (id,workspace_id,entity_type,entity_id,user_id,kind,lat,lng,created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run(id, ws, et, row.id, req.user.id, b.kind === "out" ? "out" : "in", isFinite(Number(b.lat)) ? Number(b.lat) : null, isFinite(Number(b.lng)) ? Number(b.lng) : null, now());
+  res.status(201).json(db.prepare("SELECT * FROM field_checkins WHERE id=?").get(id));
 });
 
 app.get("/api/activity", requireAuth, (req: any, res) => {

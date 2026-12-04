@@ -293,6 +293,11 @@ export function initSchema() {
     "ALTER TABLE leads ADD COLUMN lead_no TEXT",
     "ALTER TABLE proposals ADD COLUMN quote_no TEXT",
     "ALTER TABLE jobs ADD COLUMN project_no TEXT",
+    // v128 geo (Field Near Me)
+    "ALTER TABLE leads ADD COLUMN lat REAL",
+    "ALTER TABLE leads ADD COLUMN lng REAL",
+    "ALTER TABLE jobs ADD COLUMN lat REAL",
+    "ALTER TABLE jobs ADD COLUMN lng REAL",
     "ALTER TABLE jobs ADD COLUMN project_serial INTEGER",
     "ALTER TABLE jobs ADD COLUMN project_iter INTEGER DEFAULT 0",
     // v78 work orders ride the job schedule when set

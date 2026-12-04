@@ -5266,22 +5266,40 @@ function useNow(stepMs = 30000) { const [n, setN] = useState(Date.now()); useEff
 function fdElapsed(startedAt: string, nowMs: number) { const s = Math.max(0, Math.floor((nowMs - new Date(startedAt).getTime()) / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`; }
 const fdStatusWord = (s: string) => ({ planned: "Planned", scheduled: "Scheduled", in_progress: "In progress", completed: "Completed", cancelled: "Cancelled" } as any)[s] || s;
 
+function useGeo() {
+  const [geo, setGeo] = useState<any>(null);
+  useEffect(() => {
+    if (!("geolocation" in navigator)) return;
+    let wid: any = null;
+    try {
+      navigator.geolocation.getCurrentPosition(p => setGeo({ lat: p.coords.latitude, lng: p.coords.longitude }), () => {}, { enableHighAccuracy: true, timeout: 8000 });
+      wid = navigator.geolocation.watchPosition(p => setGeo({ lat: p.coords.latitude, lng: p.coords.longitude }), () => {}, { enableHighAccuracy: true, maximumAge: 30000 });
+    } catch { /* denied or unavailable */ }
+    return () => { if (wid != null) try { navigator.geolocation.clearWatch(wid); } catch { } };
+  }, []);
+  return geo;
+}
+
 function FieldShell({ user, onExit }: any) {
   const [tab, setTab] = useState("today");
   const [woId, setWoId] = useState("");
   const [home, setHome] = useState<any>(null);
   const [err, setErr] = useState("");
-  const load = () => { api("/api/field/home").then(setHome).catch((e: any) => setErr(String(e?.message || e))); };
+  const geo = useGeo();
+  const geoRef = useRef<any>(null); geoRef.current = geo;
+  const load = () => { const g = geoRef.current; api("/api/field/home" + (g ? `?lat=${g.lat}&lng=${g.lng}` : "")).then(setHome).catch((e: any) => setErr(String(e?.message || e))); };
   useEffect(load, []);
+  useEffect(() => { if (geo) load(); }, [geo ? Math.round(geo.lat * 1000) + ":" + Math.round(geo.lng * 1000) : ""]);
   const openWO = (id: string) => { setWoId(id); setTab("wo"); };
-  const tabs: [string, string, string][] = [["today", "home", "Today"], ["jobs", "kanban", "Jobs"], ["time", "clock", "Time"], ["report", "file", "Report"], ["more", "sliders", "More"]];
+  const tabs: [string, string, string][] = [["today", "home", "Today"], ["jobs", "kanban", "Jobs"], ["near", "pin", "Near"], ["time", "clock", "Time"], ["report", "file", "Report"], ["more", "sliders", "More"]];
   return (<div className="fdWrap">
     <div className="fdHead"><span className="fdHeadName"><Avatar u={user} size={30} /><span><b>{user.name}</b><span className="muted" style={{ display: "block", fontSize: 12 }}>{user.workspace_name || "Field mode"}</span></span></span><button className="btn ghost small" onClick={() => onExit()}>Full app</button></div>
     {err && <div className="err" style={{ marginBottom: 10 }}>Could not load your day ({err}). Pull to retry by reopening the app.</div>}
     {!home && !err && <p className="muted" style={{ padding: 12 }}>Loading your day…</p>}
-    {home && tab === "today" && <FieldToday home={home} openWO={openWO} goTab={setTab} reload={load} />}
+    {home && tab === "today" && <FieldToday home={home} openWO={openWO} goTab={setTab} reload={load} geo={geo} />}
     {home && tab === "jobs" && <FieldJobs home={home} openWO={openWO} />}
-    {tab === "wo" && woId && <FieldWO id={woId} back={() => { setTab("jobs"); load(); }} />}
+    {tab === "wo" && woId && <FieldWO id={woId} geo={geo} back={() => { setTab("jobs"); load(); }} />}
+    {tab === "near" && <FieldNear geo={geo} openWO={openWO} />}
     {home && tab === "time" && <FieldTime home={home} reload={load} openWO={openWO} />}
     {home && tab === "report" && <FieldReport home={home} reload={load} />}
     {tab === "more" && <FieldMore user={user} onExit={onExit} />}
@@ -5289,7 +5307,9 @@ function FieldShell({ user, onExit }: any) {
   </div>);
 }
 
-function FieldToday({ home, openWO, goTab, reload }: any) {
+function FieldToday({ home, openWO, goTab, reload, geo }: any) {
+  const [checkedIn, setCheckedIn] = useState<Set<string>>(new Set());
+  const arrivals = (() => { const seen = new Set<string>(); return (home.work_orders || []).filter((w: any) => { if (w.distance_mi == null || w.distance_mi > 0.1 || checkedIn.has(w.id)) return false; const k = w.job_id || w.id; if (seen.has(k)) return false; seen.add(k); return true; }); })();
   const nowMs = useNow();
   const first = String(home.me.name || "").split(" ")[0];
   const hour = new Date().getHours();
@@ -5301,6 +5321,7 @@ function FieldToday({ home, openWO, goTab, reload }: any) {
     <p className="fdSub">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p>
     {(home.running || []).map((e: any) => <div key={e.id} className="fdCard fdRun"><div style={{ flex: 1, minWidth: 0 }}><b>On the clock — {e.wo_no}</b><span className="muted" style={{ display: "block", fontSize: 13 }}>{e.wo_title} · started {new Date(e.started_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div><b className="fdElapsed">{fdElapsed(e.started_at, nowMs)}</b><button className="btn danger" onClick={async () => { await api(`/api/time-entries/${e.id}/stop`, { method: "POST", body: {} }); toast("Timer stopped"); reload(); }}>Stop</button></div>)}
     {home.report_yesterday_missing && <button className="fdCard fdWarn" onClick={() => goTab("report")}><b>Yesterday's field report is missing</b><span>Tap to file it from the Report tab.</span></button>}
+    {arrivals.map((w: any) => <div key={"arr" + w.id} className="fdCard fdArrive"><div style={{ flex: 1, minWidth: 0 }}><b>You're at {w.job?.customer || "the site"}</b><span className="muted" style={{ display: "block", fontSize: 13 }}>{w.display_no} — {w.title}</span></div><button className="btn" onClick={async () => { await api("/api/field/checkin", { method: "POST", body: { entity_type: "work_order", entity_id: w.id, lat: geo?.lat, lng: geo?.lng } }); setCheckedIn(prev => new Set(prev).add(w.id)); toast("Checked in"); }}>Check in</button></div>)}
     <div className="fdStats"><div className="fdStat"><span>Hours today</span><b>{(Number(home.hours_today || 0) + runningH).toFixed(1)}h</b></div><div className="fdStat"><span>Hours this week</span><b>{(Number(home.hours_week || 0) + runningH).toFixed(1)}h</b></div><div className="fdStat"><span>Open work orders</span><b>{(home.work_orders || []).length}</b></div></div>
     <h3 className="fdH">My work orders</h3>
     {(home.work_orders || []).length === 0 && <div className="fdCard muted">Nothing assigned to you right now. New work orders from your PM will show up here.</div>}
@@ -5312,7 +5333,7 @@ function FieldToday({ home, openWO, goTab, reload }: any) {
 function FieldWOCard({ w, openWO }: any) {
   const chk = w.checklist || { t: 0, d: 0 };
   return (<button className="fdCard fdWOCard" onClick={() => openWO(w.id)}>
-    <span className="fdWOMain"><b>{w.display_no} — {w.title}</b><span className="muted">{w.job ? `${w.job.customer || ""} · ${w.job.service_requested || ""}` : ""}</span>{w.location ? <span className="muted">{w.location}</span> : null}{w.scheduled_start ? <span className="muted">{new Date(w.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span> : null}</span>
+    <span className="fdWOMain"><b>{w.display_no} — {w.title}</b><span className="muted">{w.job ? `${w.job.customer || ""} · ${w.job.service_requested || ""}` : ""}</span>{w.location ? <span className="muted">{w.location}</span> : null}{w.scheduled_start ? <span className="muted">{new Date(w.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span> : null}{w.distance_mi != null ? <span className="muted">{w.distance_mi < 0.1 ? "Here" : w.distance_mi.toFixed(1) + " mi away"}</span> : null}</span>
     <span className="fdWOSide"><span className={`fdPill ${w.status}`}>{fdStatusWord(w.status)}</span>{chk.t > 0 && <span className="muted" style={{ fontSize: 12 }}>{chk.d}/{chk.t} checks</span>}{w.photo_count > 0 && <span className="muted" style={{ fontSize: 12 }}>{w.photo_count} photos</span>}</span>
   </button>);
 }
@@ -5331,7 +5352,7 @@ function FieldJobs({ home, openWO }: any) {
   </div>);
 }
 
-function FieldWO({ id, back }: any) {
+function FieldWO({ id, back, geo }: any) {
   const [d, setD] = useState<any>(null);
   const [gate, setGate] = useState("");
   const [done, setDone] = useState(false);
@@ -5365,6 +5386,7 @@ function FieldWO({ id, back }: any) {
     <h2 className="fdTitle" style={{ marginTop: 8 }}>{d.display_no}</h2>
     <p className="fdSub">{d.title}{d.location ? " · " + d.location : ""}</p>
     {d.description ? <div className="fdCard">{d.description}</div> : null}
+    {(() => { const last = (d.checkins || [])[0]; const inNow = last && last.kind === "in"; return <div className="fdCard fdRow" style={{ justifyContent: "space-between" }}><span>{inNow ? <><b>Checked in</b> <span className="muted">{new Date(last.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></> : <span className="muted">Not checked in at this site</span>}</span><button className="btn small" onClick={async () => { await api("/api/field/checkin", { method: "POST", body: { entity_type: "work_order", entity_id: id, kind: inNow ? "out" : "in", lat: geo?.lat, lng: geo?.lng } }); toast(inNow ? "Checked out" : "Checked in"); load(); }}>{inNow ? "Check out" : "Check in"}</button></div>; })()}
     {gate && <div className="fdCard fdGate"><b>Can't complete yet</b><span>{gate}</span></div>}
     <div className="fdCard">
       <div className="fdRow"><span className={`fdPill ${d.status}`}>{fdStatusWord(d.status)}</span>{d.scheduled_start && <span className="muted" style={{ fontSize: 13 }}>{new Date(d.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>}<span className="muted" style={{ fontSize: 13 }}>{d.percent_complete || 0}% done</span></div>
@@ -5414,6 +5436,39 @@ function FieldWO({ id, back }: any) {
       <div className="fdAddRow"><input placeholder="Material used" value={mat.description} onChange={e => setMat({ ...mat, description: e.target.value })} /><input type="number" inputMode="decimal" placeholder="Qty" style={{ maxWidth: 70 }} value={mat.qty} onChange={e => setMat({ ...mat, qty: e.target.value })} /><input type="number" inputMode="decimal" placeholder="$ ea" style={{ maxWidth: 80 }} value={mat.unit_cost} onChange={e => setMat({ ...mat, unit_cost: e.target.value })} /></div>
       <button className="btn ghost" style={{ width: "100%", marginTop: 8 }} onClick={async () => { if (!mat.description.trim()) return; await api(`/api/work-orders/${id}/materials`, { method: "POST", body: { description: mat.description.trim(), qty: Number(mat.qty) || 1, unit_cost: Number(mat.unit_cost) || 0 } }); setMat({ description: "", qty: "1", unit_cost: "" }); load(); }}>Add material</button>
     </div>
+  </div>);
+}
+
+
+const FD_KIND: Record<string, string> = { work_order: "Work order", inspection: "Inspection", project: "Project" };
+const fdStageWord = (s: string) => ({ AWAITING_SCHEDULING: "Awaiting scheduling", SCHEDULED: "Scheduled", IN_PROGRESS: "In progress", WORK_COMPLETED: "Work done", DOCUMENTATION_PENDING: "Docs pending", READY_TO_INVOICE: "Ready to invoice", READY_TO_CLOSE: "Ready to close", INVOICED: "Invoiced", CLOSED: "Closed" } as any)[s] || String(s || "").replace(/_/g, " ");
+function FieldNear({ geo, openWO }: any) {
+  const [radius, setRadius] = useState(1);
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (!geo) return;
+    setErr("");
+    api(`/api/field/nearby?lat=${geo.lat}&lng=${geo.lng}&radius_mi=${radius}`).then(setData).catch((e: any) => setErr(String(e?.message || e)));
+  }, [geo ? Math.round(geo.lat * 1000) + ":" + Math.round(geo.lng * 1000) : "", radius]);
+  if (!geo) return (<div><h2 className="fdTitle">Near me</h2><div className="fdCard muted">Location is off for this app. Allow location in your browser settings and this page will show every work order, inspection and project within a mile of where you're standing.</div></div>);
+  const sites = new Map<string, any[]>();
+  for (const it of data?.items || []) { const k = it.job_id || it.id; if (!sites.has(k)) sites.set(k, []); sites.get(k)!.push(it); }
+  return (<div>
+    <h2 className="fdTitle">Near me</h2>
+    <p className="fdSub">Work within {radius} mile{radius !== 1 ? "s" : ""} of you, nearest first.</p>
+    <div className="fdSeg" style={{ margin: "0 0 12px" }}>{[0.5, 1, 5].map(r => <button key={r} className={radius === r ? "on" : ""} onClick={() => setRadius(r)}>{r} mi</button>)}</div>
+    {err && <div className="fdCard fdGate"><b>Couldn't load nearby work</b><span>{err}</span></div>}
+    {!data && !err && <p className="muted" style={{ padding: 8 }}>Finding work near you…</p>}
+    {data && data.items.length === 0 && <div className="fdCard muted">Nothing within {radius} mile{radius !== 1 ? "s" : ""}. Widen the radius above to see further work.</div>}
+    {[...sites.entries()].map(([k, items]) => { const head = items[0]; return (<div key={k} style={{ marginBottom: 14 }}>
+      <div className="fdJobHead"><b>{head.project_no || ""} {head.customer || ""}</b><span className="muted">{head.address || head.service || ""} · {head.distance_mi < 0.1 ? "you are here" : head.distance_mi.toFixed(1) + " mi"}</span></div>
+      {items.map((it: any) => <div key={it.kind + it.id} className="fdCard fdWOCard" onClick={() => { if (it.kind === "work_order") openWO(it.id); }} style={{ cursor: it.kind === "work_order" ? "pointer" : "default" }}>
+        <span className="fdWOMain"><b>{it.kind === "work_order" ? `${it.display_no} — ` : ""}{it.title}</b><span className="muted">{FD_KIND[it.kind]}{it.scheduled_start ? " · " + new Date(it.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : ""}</span></span>
+        <span className="fdWOSide">{it.mine && <span className="fdPill in_progress">Mine</span>}<span className="fdPill">{it.kind === "project" ? fdStageWord(it.status) : (fdStatusWord(it.status) || it.status)}</span></span>
+      </div>)}
+      <a className="btn ghost fdBig" style={{ width: "100%", textDecoration: "none" }} href={`https://www.google.com/maps/dir/?api=1&destination=${head.lat},${head.lng}`} target="_blank" rel="noreferrer">Navigate to site</a>
+    </div>); })}
   </div>);
 }
 

@@ -19,6 +19,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS inspections (
   scheduled_start TEXT, scheduled_end TEXT, started_at TEXT, submitted_at TEXT, decided_at TEXT,
   review_note TEXT, summary TEXT, conditions TEXT, answers TEXT DEFAULT '{}',
   reinspection_of TEXT, created_by TEXT, created_at TEXT, updated_at TEXT)`);
+try { db.exec("ALTER TABLE inspections ADD COLUMN lat REAL"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE inspections ADD COLUMN lng REAL"); } catch { /* exists */ }
 db.exec(`CREATE TABLE IF NOT EXISTS inspection_notes (
   id TEXT PRIMARY KEY, workspace_id TEXT, inspection_id TEXT, user_id TEXT, body TEXT, created_at TEXT)`);
 db.exec(`CREATE TABLE IF NOT EXISTS inspection_comments (
@@ -280,12 +282,13 @@ export function createInspection(ws: string, wo: any, actor: string, input: any)
   const tpl = templates.find(t => t.id === input.template_id) || templates[0];
   const seq = Number((db.prepare("SELECT COALESCE(MAX(seq),0) m FROM inspections WHERE work_order_id=?").get(wo.id) as any).m) + 1;
   const id = uid("insp");
+  const geoSrc = (wo.lat != null ? wo : db.prepare("SELECT lat, lng FROM jobs WHERE id=?").get(wo.job_id)) as any;
   const inspector = input.inspector_id ? (db.prepare("SELECT name FROM users WHERE id=? AND workspace_id=?").get(input.inspector_id, ws) as any) : null;
-  db.prepare(`INSERT INTO inspections (id,workspace_id,job_id,work_order_id,seq,template_id,template_snapshot,title,status,inspector_id,inspector_name,license_no,scheduled_start,scheduled_end,reinspection_of,created_by,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?, 'scheduled', ?,?,?,?,?,?,?,?,?)`)
+  db.prepare(`INSERT INTO inspections (id,workspace_id,job_id,work_order_id,seq,template_id,template_snapshot,title,status,inspector_id,inspector_name,license_no,scheduled_start,scheduled_end,reinspection_of,created_by,created_at,updated_at,lat,lng)
+    VALUES (?,?,?,?,?,?,?,?, 'scheduled', ?,?,?,?,?,?,?,?,?,?,?)`)
     .run(id, ws, wo.job_id, wo.id, seq, tpl?.id || null, JSON.stringify(parseSections(tpl?.sections)), String(input.title || tpl?.name || "Inspection").slice(0, 160),
       input.inspector_id || null, inspector?.name || null, input.license_no ? String(input.license_no).slice(0, 60) : null,
-      input.scheduled_start || null, input.scheduled_end || null, input.reinspection_of || null, actor, now(), now());
+      input.scheduled_start || null, input.scheduled_end || null, input.reinspection_of || null, actor, now(), now(), geoSrc?.lat ?? null, geoSrc?.lng ?? null);
   logInspEvent(ws, id, actor, "created", tpl?.name || "");
   return decorateInsp(ws, db.prepare("SELECT * FROM inspections WHERE id=?").get(id), wo);
 }
