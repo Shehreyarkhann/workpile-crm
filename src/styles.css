@@ -1516,3 +1516,7 @@ aside .cnt { background:#f59e0b; color:#231a00; }
 .fdPad button { height: 64px; border-radius: 50%; border: 1px solid var(--ds-line); background: #fff; font-size: 24px; font-weight: 600; color: var(--ds-ink); cursor: pointer; }
 .fdPad button:active { background: var(--ds-hover); }
 .fdArriveK { display: block; }
+.opCard { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff; }
+.opKinds { display: flex; gap: 6px; margin: 8px 0; }
+.opKinds button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 12px; border-radius: 99px; border: 1px solid var(--line); background: #fff; font-size: 13px; font-weight: 600; color: var(--mut, #5B6B62); cursor: pointer; }
+.opKinds button.on { background: var(--ds-deep, #083B25); border-color: var(--ds-deep, #083B25); color: #fff; }

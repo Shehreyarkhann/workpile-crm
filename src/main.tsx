@@ -3185,15 +3185,66 @@ function IdentityChips({ identity }: any) {
   </span>);
 }
 
+const OP_KINDS: { id: string; label: string; icon: string }[] = [
+  { id: "schedule_visit", label: "Site visit", icon: "pin" },
+  { id: "schedule_task", label: "Meeting", icon: "calendar" },
+  { id: "callback", label: "Call back", icon: "chat" },
+];
+const opWhenTxt = (iso: string) => { const d = new Date(iso); if (isNaN(d.getTime())) return ""; const day = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }); const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); return `${day} · ${time}`; };
+const opLocalInput = (iso: string) => { const d = new Date(iso); if (isNaN(d.getTime())) return ""; const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+const opDraftLine = (kind: string, iso: string, firstName: string) => { const wt = opWhenTxt(iso).replace(" · ", " at "); if (kind === "callback") return `We'll call you on ${wt}.`; if (kind === "schedule_visit") return `We've scheduled your visit for ${wt}${firstName ? ` — ${firstName} will be there` : ""}.`; return `We've scheduled our meeting for ${wt}${firstName ? ` — ${firstName} will be there` : ""}.`; };
+
+function OpActionCard({ a, people, onBook, onDismiss, busy }: any) {
+  const [kind, setKind] = useState(a.kind);
+  const [whenLocal, setWhenLocal] = useState(opLocalInput(a.when));
+  const [who, setWho] = useState<string>(a.assignee_id || (a.person_mention ? "" : "none"));
+  const changed = kind !== a.kind || whenLocal !== opLocalInput(a.when);
+  const whenIso = whenLocal ? new Date(whenLocal).toISOString() : a.when;
+  const whoName = who && who !== "none" ? (people.find((p: any) => p.id === who)?.name || a.assignee_name || "") : "";
+  const firstName = whoName ? whoName.split(/\s+/)[0] : "";
+  const suffix = a.title && a.title.includes("—") ? a.title.split("—").slice(1).join("—").trim() : "";
+  const title = kind === a.kind ? (a.title || OP_KINDS.find(k => k.id === kind)?.label) : `${OP_KINDS.find(k => k.id === kind)?.label}${suffix ? " — " + suffix : ""}`;
+  const book = () => onBook({ ...a, kind, when: whenIso, title, assignee_id: who === "none" ? null : who, assignee_name: whoName || null, draft_line: opDraftLine(kind, whenIso, firstName) });
+  return (<div className="opCard">
+    <div className="rowflex" style={{ gap: 8, alignItems: "flex-start" }}>
+      <b style={{ flex: 1, fontSize: 14 }}>{title}</b>
+      <button className="btn ghost small" title="Remove this suggestion" onClick={onDismiss} style={{ flex: "none" }}>Remove ✕</button>
+    </div>
+    <div className="opKinds" role="tablist">{OP_KINDS.map(k => <button key={k.id} className={kind === k.id ? "on" : ""} onClick={() => setKind(k.id)}><Ico n={k.icon} s={14} /> {k.label}</button>)}</div>
+    <div className="rowflex" style={{ gap: 6, flexWrap: "wrap" }}>
+      <input type="datetime-local" value={whenLocal} onChange={e => setWhenLocal(e.target.value)} style={{ fontSize: 13.5, padding: "6px 8px", flex: "1 1 210px" }} />
+      <select value={who} onChange={e => setWho(e.target.value)} style={{ fontSize: 13, padding: "6px 8px", flex: "1 1 170px", ...(who === "" ? { borderColor: "#d97706", background: "#fffbeb" } : {}) }}>
+        {a.person_mention && <option value="">Who is “{a.person_mention}”? Pick the right person…</option>}
+        {people.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        <option value="none">— No specific person —</option>
+      </select>
+      <button className="btn" disabled={busy || who === "" || !whenLocal} onClick={book} style={{ flex: "none" }}>{busy ? "Booking…" : `Book ${OP_KINDS.find(k => k.id === kind)?.label.toLowerCase()}`}</button>
+    </div>
+    <p className="muted" style={{ margin: "6px 0 0", fontSize: 12.5 }}>{changed ? "Adjusted — " : "Suggested from the email — "}{opWhenTxt(whenIso)}{whoName ? ` · with ${whoName}` : ""}. Booking adds the line to your reply.</p>
+    {a.person_mention && who === "" && <p style={{ fontSize: 12, color: "#b45309", margin: "4px 0 0" }}>The email names someone I could not match — pick who it is above.</p>}
+  </div>);
+}
+
 function OperatorStrip({ inboxId, draft, setDraft, onMsg }: any) {
   const [acts, setActs] = useState<any[]>([]); const [actSrc, setActSrc] = useState(""); const [doneActs, setDoneActs] = useState<Set<string>>(new Set()); const [actBusy, setActBusy] = useState("");
-  const [people, setPeople] = useState<any[]>([]); const [pick, setPick] = useState<Record<string, string>>({}); const [doneWho, setDoneWho] = useState<Record<string, string>>({}); const [doneInfo, setDoneInfo] = useState<Record<string, any>>({}); const [err, setErr] = useState("");
+  const [people, setPeople] = useState<any[]>([]); const [doneInfo, setDoneInfo] = useState<Record<string, any>>({}); const [dismissed, setDismissed] = useState<Set<string>>(new Set()); const [err, setErr] = useState("");
   useEffect(() => { const t = setTimeout(() => { api("/api/inbox/" + inboxId + "/actions", { method: "POST", body: { draft } }).then((r: any) => { setActs(r?.actions || []); setActSrc(r?.source || ""); setPeople(r?.people || []); }).catch(() => {}); }, 700); return () => clearTimeout(t); }, [draft, inboxId]);
-  const pickOf = (a: any): string => pick[a.key] !== undefined ? pick[a.key] : (a.assignee_id || (a.person_mention ? "" : "none"));
-  const runAct = async (a: any) => { const sel = pickOf(a); if (sel === "") { const m = `Who is "${a.person_mention}"? Pick the right person next to the booking button first.`; setErr(m); onMsg && onMsg(m); return; } const who = sel === "none" ? null : sel; const whoName = who ? (people.find((p: any) => p.id === who)?.name || a.assignee_name || "") : ""; setActBusy(a.key); const r: any = await api("/api/inbox/" + inboxId + "/actions/execute", { method: "POST", body: { action: { ...a, assignee_id: who, assignee_name: whoName || null } } }).catch((e: any) => ({ error: e.message })); setActBusy(""); if (r?.error) { const m = "Action failed: " + (r.error?.code || r.error); setErr(m); onMsg && onMsg(m); return; } setErr(""); setDoneActs(prev => new Set(prev).add(a.key)); setDoneWho(prev => ({ ...prev, [a.key]: whoName })); setDoneInfo(prev => ({ ...prev, [a.key]: { label: a.label, who: whoName } })); toast(a.kind === "callback" ? "Callback booked ✓" : r.record_created ? "Booked — record created for the sender" : "Booked — on the schedule now"); if (r.draft_line && !draft.toLowerCase().includes(r.draft_line.slice(0, 24).toLowerCase())) setDraft((d: string) => (d.trim() ? d.replace(/\s+$/, "") + "\n\n" + r.draft_line : r.draft_line)); };
-  const shown = [...acts, ...Object.entries(doneInfo).filter(([k]) => !acts.some((a: any) => a.key === k)).map(([k, v]: any) => ({ key: k, label: v.label, kind: "done" }))];
-  if (!shown.length && !err) return null;
-  return (<div style={{ marginTop: 10, border: "1px dashed var(--line)", borderRadius: 10, padding: "8px 10px" }}><p style={{ margin: "0 0 6px", fontSize: 12.5 }}><b>Operator</b> {actSrc === "ai" ? <span className="tinyBadge" style={{ background: "#dcfce7", color: "#166534" }}>AI operator</span> : <span className="tinyBadge">Smart rules — full AI understanding needs the AI key (Settings)</span>} <span className="muted">detected from the email + your reply — confirm who is going, then book it:</span></p>{acts.some((a: any) => a.needs_record) && <p className="muted" style={{ margin: "0 0 6px", fontSize: 12.5 }}>No record for this sender yet — booking creates one and logs this email + the booking to it.</p>}<div style={{ display: "grid", gap: 6 }}>{shown.map((a: any) => doneActs.has(a.key) ? <span key={a.key} className="chip on" style={{ justifySelf: "start" }}>{a.label}{doneWho[a.key] ? ` · ${doneWho[a.key]}` : ""}</span> : <div key={a.key} className="rowflex" style={{ gap: 6 }}><button className="chip" disabled={actBusy === a.key || pickOf(a) === ""} onClick={() => runAct(a)}>{actBusy === a.key ? "Booking…" : a.label}</button>{a.kind !== "callback" && <select value={pickOf(a)} onChange={e => setPick(prev => ({ ...prev, [a.key]: e.target.value }))} style={{ fontSize: 12.5, padding: "3px 6px", maxWidth: 240, ...(pickOf(a) === "" ? { borderColor: "#d97706", background: "#fffbeb" } : {}) }}>{a.person_mention && <option value="">Who is “{a.person_mention}”? Pick the right person…</option>}{people.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="none">— No specific person —</option></select>}{a.kind !== "callback" && pickOf(a) === "" && <span style={{ fontSize: 12, color: "#b45309" }}>the email names someone I could not match</span>}</div>)}</div>{err && <p style={{ color: "#b45309", fontSize: 12.5, margin: "6px 0 0" }}>{err}</p>}</div>);
+  const runAct = async (a: any) => {
+    setActBusy(a.key);
+    const r: any = await api("/api/inbox/" + inboxId + "/actions/execute", { method: "POST", body: { action: a } }).catch((e: any) => ({ error: e.message }));
+    setActBusy("");
+    if (r?.error) { const m = "Action failed: " + (r.error?.code || r.error); setErr(m); onMsg && onMsg(m); return; }
+    setErr("");
+    const doneKey = a.kind + ":" + a.when;
+    setDoneActs(prev => new Set(prev).add(doneKey));
+    setDoneInfo(prev => ({ ...prev, [doneKey]: { label: `${OP_KINDS.find(k => k.id === a.kind)?.label || "Booked"} — ${opWhenTxt(a.when)}`, who: a.assignee_name || "" } }));
+    toast(a.kind === "callback" ? "Callback booked ✓" : r.record_created ? "Booked — record created for the sender" : "Booked — on the schedule now");
+    if (r.draft_line && !draft.toLowerCase().includes(r.draft_line.slice(0, 24).toLowerCase())) setDraft((d: string) => (d.trim() ? d.replace(/\s+$/, "") + "\n\n" + r.draft_line : r.draft_line));
+  };
+  const live = acts.filter((a: any) => !dismissed.has(a.key) && !doneActs.has(a.kind + ":" + a.when));
+  const doneShown = Object.entries(doneInfo).filter(([k]) => !dismissed.has("done:" + k));
+  if (!live.length && !doneShown.length && !err) return null;
+  return (<div style={{ marginTop: 10, border: "1px dashed var(--line)", borderRadius: 10, padding: "10px 12px" }}><p style={{ margin: "0 0 8px", fontSize: 12.5 }}><b>Operator</b> {actSrc === "ai" ? <span className="tinyBadge" style={{ background: "#dcfce7", color: "#166534" }}>AI operator</span> : <span className="tinyBadge">Smart rules — full AI understanding needs the AI key (Settings)</span>} <span className="muted">detected from the email + your reply — keep the suggested time, pick your own, switch it to a call back, or remove it:</span></p>{acts.some((a: any) => a.needs_record) && <p className="muted" style={{ margin: "0 0 8px", fontSize: 12.5 }}>No record for this sender yet — booking creates one and logs this email + the booking to it.</p>}<div style={{ display: "grid", gap: 8 }}>{live.map((a: any) => <OpActionCard key={a.key} a={a} people={people} busy={actBusy === a.key} onDismiss={() => setDismissed(prev => new Set(prev).add(a.key))} onBook={runAct} />)}{doneShown.map(([k, v]: any) => <div key={k} className="rowflex" style={{ gap: 6 }}><span className="chip on" style={{ justifySelf: "start" }}>✓ {v.label}{v.who ? ` · ${v.who}` : ""}</span><button className="btn ghost small" title="Hide" onClick={() => setDismissed(prev => new Set(prev).add("done:" + k))}>✕</button></div>)}</div>{err && <p style={{ color: "#b45309", fontSize: 12.5, margin: "6px 0 0" }}>{err}</p>}</div>);
 }
 
 function InboxHandleModal({ item, onClose, onDone, openLead, go }: any) {
