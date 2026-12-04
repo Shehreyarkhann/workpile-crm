@@ -5266,6 +5266,41 @@ function useNow(stepMs = 30000) { const [n, setN] = useState(Date.now()); useEff
 function fdElapsed(startedAt: string, nowMs: number) { const s = Math.max(0, Math.floor((nowMs - new Date(startedAt).getTime()) / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`; }
 const fdStatusWord = (s: string) => ({ planned: "Planned", scheduled: "Scheduled", in_progress: "In progress", completed: "Completed", cancelled: "Cancelled" } as any)[s] || s;
 
+
+// Field offline queue for PATCH writes (the shared offlinePost covers POST only).
+const fdQueue = (): any[] => { try { return JSON.parse(localStorage.getItem("wp_fd_queue") || "[]"); } catch { return []; } };
+const fdSend = async (method: string, url: string, body: any, label: string) => {
+  try { return await api(url, { method, body }); }
+  catch (e: any) {
+    if (!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(String(e?.message || e))) {
+      const q = fdQueue(); q.push({ method, url, body, label, at: Date.now() });
+      try { localStorage.setItem("wp_fd_queue", JSON.stringify(q)); } catch { throw e; }
+      return { queued: true };
+    }
+    throw e;
+  }
+};
+const fdFlush = async () => {
+  const q = fdQueue(); if (!q.length || !navigator.onLine) return;
+  const left: any[] = [];
+  for (const it of q) { try { await api(it.url, { method: it.method, body: it.body }); } catch { left.push(it); } }
+  try { localStorage.setItem("wp_fd_queue", JSON.stringify(left)); } catch { }
+  if (q.length && !left.length) toast("Offline changes synced");
+};
+const fdCompress = async (f: File): Promise<{ blob: Blob, name: string }> => {
+  try {
+    const bmp = await createImageBitmap(f);
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    if (scale >= 1 && f.size < 1500000) return { blob: f, name: f.name };
+    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise<Blob | null>(r => c.toBlob(r, "image/jpeg", 0.82));
+    if (blob) return { blob, name: f.name.replace(/\.[^.]+$/, "") + ".jpg" };
+  } catch { }
+  return { blob: f, name: f.name };
+};
+const fdB64 = async (blob: Blob): Promise<string> => { const buf = await blob.arrayBuffer(); const bytes = new Uint8Array(buf); let bin = ""; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(bin); };
+
 function useGeo() {
   const [geo, setGeo] = useState<any>(null);
   useEffect(() => {
@@ -5286,6 +5321,10 @@ function FieldShell({ user, onExit }: any) {
   const [home, setHome] = useState<any>(null);
   const [err, setErr] = useState("");
   const geo = useGeo();
+  const [inspId, setInspId] = useState("");
+  const [queuedN, setQueuedN] = useState(0);
+  useEffect(() => { const f = () => { fdFlush().then(() => setQueuedN(fdQueue().length)); }; f(); window.addEventListener("online", f); return () => window.removeEventListener("online", f); }, []);
+  const openInsp = (iid: string) => { setInspId(iid); setTab("insp"); };
   const geoRef = useRef<any>(null); geoRef.current = geo;
   const load = () => { const g = geoRef.current; api("/api/field/home" + (g ? `?lat=${g.lat}&lng=${g.lng}` : "")).then(setHome).catch((e: any) => setErr(String(e?.message || e))); };
   useEffect(load, []);
@@ -5293,13 +5332,14 @@ function FieldShell({ user, onExit }: any) {
   const openWO = (id: string) => { setWoId(id); setTab("wo"); };
   const tabs: [string, string, string][] = [["today", "home", "Today"], ["jobs", "kanban", "Jobs"], ["near", "pin", "Near"], ["time", "clock", "Time"], ["report", "file", "Report"], ["more", "sliders", "More"]];
   return (<div className="fdWrap">
-    <div className="fdHead"><span className="fdHeadName"><Avatar u={user} size={30} /><span><b>{user.name}</b><span className="muted" style={{ display: "block", fontSize: 12 }}>{user.workspace_name || "Field mode"}</span></span></span><button className="btn ghost small" onClick={() => onExit()}>Full app</button></div>
+    <div className="fdHead"><span className="fdHeadName"><Avatar u={user} size={30} /><span><b>{user.name}</b><span className="muted" style={{ display: "block", fontSize: 12 }}>{user.workspace_name || "Field mode"}</span></span></span>{queuedN > 0 && <span className="fdPill" title="Waiting for signal">{queuedN} queued</span>}<button className="btn ghost small" onClick={() => onExit()}>Full app</button></div>
     {err && <div className="err" style={{ marginBottom: 10 }}>Could not load your day ({err}). Pull to retry by reopening the app.</div>}
     {!home && !err && <p className="muted" style={{ padding: 12 }}>Loading your day…</p>}
-    {home && tab === "today" && <FieldToday home={home} openWO={openWO} goTab={setTab} reload={load} geo={geo} />}
+    {home && tab === "today" && <FieldToday home={home} openWO={openWO} openInsp={openInsp} goTab={setTab} reload={load} geo={geo} />}
     {home && tab === "jobs" && <FieldJobs home={home} openWO={openWO} />}
     {tab === "wo" && woId && <FieldWO id={woId} geo={geo} back={() => { setTab("jobs"); load(); }} />}
-    {tab === "near" && <FieldNear geo={geo} openWO={openWO} />}
+    {tab === "near" && <FieldNear geo={geo} openWO={openWO} openInsp={openInsp} />}
+    {tab === "insp" && inspId && <FieldInsp id={inspId} back={() => { setTab("today"); load(); }} />}
     {home && tab === "time" && <FieldTime home={home} reload={load} openWO={openWO} />}
     {home && tab === "report" && <FieldReport home={home} reload={load} />}
     {tab === "more" && <FieldMore user={user} onExit={onExit} />}
@@ -5307,7 +5347,7 @@ function FieldShell({ user, onExit }: any) {
   </div>);
 }
 
-function FieldToday({ home, openWO, goTab, reload, geo }: any) {
+function FieldToday({ home, openWO, openInsp, goTab, reload, geo }: any) {
   const [checkedIn, setCheckedIn] = useState<Set<string>>(new Set());
   const arrivals = (() => { const seen = new Set<string>(); return (home.work_orders || []).filter((w: any) => { if (w.distance_mi == null || w.distance_mi > 0.1 || checkedIn.has(w.id)) return false; const k = w.job_id || w.id; if (seen.has(k)) return false; seen.add(k); return true; }); })();
   const nowMs = useNow();
@@ -5326,6 +5366,7 @@ function FieldToday({ home, openWO, goTab, reload, geo }: any) {
     <h3 className="fdH">My work orders</h3>
     {(home.work_orders || []).length === 0 && <div className="fdCard muted">Nothing assigned to you right now. New work orders from your PM will show up here.</div>}
     {(home.work_orders || []).map((w: any) => <FieldWOCard key={w.id} w={w} openWO={openWO} />)}
+    {(home.inspections || []).length > 0 && <><h3 className="fdH">My inspections</h3>{home.inspections.map((i: any) => <button key={i.id} className="fdCard fdWOCard" onClick={() => openInsp(i.id)}><span className="fdWOMain"><b>{i.title}</b><span className="muted">{i.customer || ""} · {i.project_no || ""}</span>{i.scheduled_start ? <span className="muted">{new Date(i.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span> : null}</span><span className="fdWOSide"><span className={`fdPill ${i.status}`}>{i.status === "in_progress" ? "In progress" : "Scheduled"}</span><span className="muted" style={{ fontSize: 12 }}>{i.progress?.answered || 0}/{i.progress?.total || 0} answered</span></span></button>)}</>}
     {(home.tasks || []).length > 0 && <><h3 className="fdH">My tasks</h3>{home.tasks.map((t: any) => <div key={t.id} className="fdCard fdTask"><button className="fdCheck" aria-label="Mark done" onClick={() => doneTask(t)} /><div style={{ flex: 1, minWidth: 0 }}><b>{t.title}</b><span className="muted" style={{ display: "block", fontSize: 13 }}>{t.contact_name || ""}{t.service_requested ? " · " + t.service_requested : ""}{t.due_at ? " · due " + new Date(t.due_at).toLocaleDateString() : ""}</span></div></div>)}</>}
   </div>);
 }
@@ -5371,10 +5412,11 @@ function FieldWO({ id, back, geo }: any) {
   const upload = async (f: File, tag?: string) => {
     setBusy("u");
     try {
-      const buf = await f.arrayBuffer(); const bytes = new Uint8Array(buf); let bin = "";
-      for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      await api("/api/attachments", { method: "POST", body: { entity_type: "work_order", entity_id: id, name: f.name, mime: f.type || "application/octet-stream", data_base64: btoa(bin), tag: tag || undefined, category: "photo_evidence" } });
-      toast("Uploaded"); load();
+      const isImg = String(f.type || "").startsWith("image/");
+      const { blob, name } = isImg ? await fdCompress(f) : { blob: f as Blob, name: f.name };
+      const b64 = await fdB64(blob);
+      const r: any = await fdSend("POST", "/api/attachments", { entity_type: "work_order", entity_id: id, name, mime: isImg ? "image/jpeg" : (f.type || "application/octet-stream"), data_base64: b64, tag: tag || undefined, category: "photo_evidence" }, "Photo");
+      toast(r?.queued ? "No signal — photo queued, will upload when you're back" : "Uploaded"); load();
     } catch { toast("Upload failed — check signal and retry"); }
     setBusy("");
   };
@@ -5386,6 +5428,15 @@ function FieldWO({ id, back, geo }: any) {
     <h2 className="fdTitle" style={{ marginTop: 8 }}>{d.display_no}</h2>
     <p className="fdSub">{d.title}{d.location ? " · " + d.location : ""}</p>
     {d.description ? <div className="fdCard">{d.description}</div> : null}
+    {d.job_info && (d.job_info.special_instructions || d.job_info.address || d.job_info.phone) ? <div className="fdCard">
+      {d.job_info.special_instructions ? <p style={{ margin: "0 0 8px" }}><b>Site access:</b> {d.job_info.special_instructions}</p> : null}
+      {d.job_info.address ? <p className="muted" style={{ margin: "0 0 8px", fontSize: 13.5 }}>{d.job_info.address}</p> : null}
+      <div className="fdUpRow">
+        {d.job_info.lat != null && <a className="btn ghost" style={{ textDecoration: "none" }} href={`https://www.google.com/maps/dir/?api=1&destination=${d.job_info.lat},${d.job_info.lng}`} target="_blank" rel="noreferrer">Navigate</a>}
+        {d.job_info.phone && <a className="btn ghost" style={{ textDecoration: "none" }} href={`tel:${d.job_info.phone}`}>Call customer</a>}
+        {d.job_info.phone && <a className="btn ghost" style={{ textDecoration: "none" }} href={`sms:${d.job_info.phone}`}>Text</a>}
+      </div>
+    </div> : null}
     {(() => { const last = (d.checkins || [])[0]; const inNow = last && last.kind === "in"; return <div className="fdCard fdRow" style={{ justifyContent: "space-between" }}><span>{inNow ? <><b>Checked in</b> <span className="muted">{new Date(last.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></> : <span className="muted">Not checked in at this site</span>}</span><button className="btn small" onClick={async () => { await api("/api/field/checkin", { method: "POST", body: { entity_type: "work_order", entity_id: id, kind: inNow ? "out" : "in", lat: geo?.lat, lng: geo?.lng } }); toast(inNow ? "Checked out" : "Checked in"); load(); }}>{inNow ? "Check out" : "Check in"}</button></div>; })()}
     {gate && <div className="fdCard fdGate"><b>Can't complete yet</b><span>{gate}</span></div>}
     <div className="fdCard">
@@ -5440,9 +5491,79 @@ function FieldWO({ id, back, geo }: any) {
 }
 
 
+
+function FieldInsp({ id, back }: any) {
+  const [d, setD] = useState<any>(null);
+  const [answers, setAnswers] = useState<any>({});
+  const [gate, setGate] = useState("");
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState("");
+  const load = () => { api(`/api/inspections/${id}`).then((r: any) => { setD(r); try { setAnswers(JSON.parse(r.inspection.answers || "{}")); } catch { setAnswers({}); } }).catch(() => {}); };
+  useEffect(load, [id]);
+  if (!d) return <p className="muted" style={{ padding: 12 }}>Loading inspection…</p>;
+  const insp = d.inspection;
+  const sections = d.sections || [];
+  const items = sections.flatMap((sec: any) => (sec.items || []).map((it: any) => ({ ...it, section: sec.title })));
+  const answered = items.filter((it: any) => answers[it.key] && answers[it.key].v !== undefined && answers[it.key].v !== "").length;
+  const photos = d.photos || [];
+  const photosFor = (key: string) => photos.filter((p: any) => p.item_key === key);
+  const missingPhoto = items.filter((it: any) => it.photo_required && photosFor(it.key).length === 0);
+  const save = async (key: string, patchA: any) => {
+    const next = { ...(answers[key] || {}), ...patchA };
+    setAnswers((a: any) => ({ ...a, [key]: next }));
+    try { const r: any = await fdSend("PATCH", `/api/inspections/${id}`, { answers: { [key]: next } }, "Inspection answer"); if (r?.queued) toast("Saved on device — will sync"); } catch { toast("Couldn't save — check signal"); }
+  };
+  const photoFor = async (key: string, f: File) => {
+    setBusy(key);
+    try {
+      const { blob, name } = await fdCompress(f);
+      const b64 = await fdB64(blob);
+      const r: any = await fdSend("POST", "/api/attachments", { entity_type: "inspection", entity_id: id, item_key: key, tag: "during", name, mime: "image/jpeg", data_base64: b64, category: "photo_evidence" }, "Inspection photo");
+      toast(r?.queued ? "Photo queued — will upload with signal" : "Photo saved");
+      if (!answers[key]?.v) save(key, { v: "photo" });
+      load();
+    } catch { toast("Photo couldn't be queued — retake when you have signal"); }
+    setBusy("");
+  };
+  const submit = async () => {
+    setBusy("submit");
+    if (missingPhoto.length) { setGate(`Photos are required for ${missingPhoto.length} item${missingPhoto.length > 1 ? "s" : ""}: ${missingPhoto.map((i: any) => i.label).slice(0, 3).join("; ")}${missingPhoto.length > 3 ? "…" : ""}`); setBusy(""); return; }
+    try { await api(`/api/inspections/${id}/submit`, { method: "POST", body: {} }); setDone(true); }
+    catch (e: any) { setGate(fdGateText(e)); }
+    setBusy("");
+  };
+  if (done || insp.status === "submitted") return (<div className="fdCard" style={{ textAlign: "center", padding: 28 }}><span style={{ color: "var(--ds-pine)", display: "inline-flex" }}><Ico n="checksq" s={34} /></span><h3 style={{ margin: "10px 0 4px" }}>Inspection submitted</h3><p className="muted">{insp.title} is with the reviewer now.</p><button className="btn fdBig" style={{ width: "100%" }} onClick={back}>Back to today</button></div>);
+  const editable = insp.status === "scheduled" || insp.status === "in_progress";
+  return (<div>
+    <button className="btn ghost small" onClick={back}>← Back</button>
+    <h2 className="fdTitle" style={{ marginTop: 8 }}>{insp.title}</h2>
+    <p className="fdSub">{insp.display_no || ""}{insp.work_order_title ? " · " + insp.work_order_title : ""} · {answered} of {items.length} answered</p>
+    <div className="fdProg"><span style={{ width: (items.length ? Math.round(answered / items.length * 100) : 0) + "%" }} /></div>
+    {gate && <div className="fdCard fdGate"><b>Can't submit yet</b><span>{gate}</span></div>}
+    {insp.status === "scheduled" && <button className="btn fdBig" style={{ width: "100%", marginBottom: 10 }} onClick={async () => { await api(`/api/inspections/${id}/start`, { method: "POST", body: {} }); load(); }}>Start inspection</button>}
+    {sections.map((sec: any) => (<div key={sec.title}>
+      <h3 className="fdH">{sec.title}</h3>
+      {(sec.items || []).map((it: any) => { const a = answers[it.key] || {}; const mine = photosFor(it.key); return (<div key={it.key} className="fdCard">
+        <b style={{ fontSize: 15 }}>{it.label}</b>
+        <div className="fdRow" style={{ marginTop: 4 }}>{it.critical ? <span className="fdPill" style={{ background: "#FEF2F2", color: "#B91C1C" }}>Critical</span> : null}{it.photo_required ? <span className="fdPill">Photo required</span> : null}{mine.length > 0 ? <span className="muted" style={{ fontSize: 12.5 }}>{mine.length} photo{mine.length > 1 ? "s" : ""}</span> : null}</div>
+        {it.type === "passfail" && <div className="fdSeg">{[["pass", "Pass"], ["fail", "Fail"], ["na", "N/A"]].map(([v, lab]) => <button key={v} className={a.v === v ? "on" : ""} disabled={!editable} onClick={() => save(it.key, { v })}>{lab}</button>)}</div>}
+        {it.type === "yesno" && <div className="fdSeg">{[["yes", "Yes"], ["no", "No"]].map(([v, lab]) => <button key={v} className={a.v === v ? "on" : ""} disabled={!editable} onClick={() => save(it.key, { v })}>{lab}</button>)}</div>}
+        {it.type === "reading" && <div className="fdAddRow" style={{ padding: "8px 0 0" }}><input type="number" inputMode="decimal" placeholder={it.unit ? `Reading (${it.unit})` : "Reading"} defaultValue={a.v || ""} onBlur={e => { if (e.target.value !== String(a.v || "")) save(it.key, { v: e.target.value }); }} />{it.min != null || it.max != null ? <span className="muted" style={{ fontSize: 12.5, alignSelf: "center" }}>{it.min ?? "…"}–{it.max ?? "…"}</span> : null}</div>}
+        {(it.type === "text" || !["passfail", "yesno", "reading"].includes(it.type)) && <div style={{ marginTop: 8 }}><input placeholder="Type the finding…" defaultValue={a.v && a.v !== "photo" ? a.v : ""} onBlur={e => { if (e.target.value !== (a.v || "")) save(it.key, { v: e.target.value }); }} /></div>}
+        {a.v === "fail" && <div style={{ marginTop: 8 }}><input placeholder="What needs correcting?" defaultValue={a.note || ""} onBlur={e => { if (e.target.value !== (a.note || "")) save(it.key, { note: e.target.value }); }} /></div>}
+        {editable && <label className="btn ghost" style={{ width: "100%", marginTop: 10, minHeight: 46 }}>{busy === it.key ? "Uploading…" : mine.length ? "Add another photo" : "Take photo"}<input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) photoFor(it.key, f); e.target.value = ""; }} /></label>}
+        {mine.length > 0 && <div className="fdPhotos" style={{ marginTop: 10, marginBottom: 0 }}>{mine.map((p: any) => <a key={p.id} href={`/api/attachments/${p.id}/download?inline=1`} target="_blank" rel="noreferrer"><img src={`/api/attachments/${p.id}/download?inline=1`} alt={p.name} /></a>)}</div>}
+      </div>); })}
+    </div>))}
+    {editable && <button className="btn fdBig fdComplete" disabled={busy === "submit"} onClick={submit}>Submit inspection</button>}
+    <p className="muted" style={{ fontSize: 13, textAlign: "center" }}>Answers save as you go — even with no signal, they queue on this phone and sync later.</p>
+  </div>);
+}
+
+
 const FD_KIND: Record<string, string> = { work_order: "Work order", inspection: "Inspection", project: "Project" };
 const fdStageWord = (s: string) => ({ AWAITING_SCHEDULING: "Awaiting scheduling", SCHEDULED: "Scheduled", IN_PROGRESS: "In progress", WORK_COMPLETED: "Work done", DOCUMENTATION_PENDING: "Docs pending", READY_TO_INVOICE: "Ready to invoice", READY_TO_CLOSE: "Ready to close", INVOICED: "Invoiced", CLOSED: "Closed" } as any)[s] || String(s || "").replace(/_/g, " ");
-function FieldNear({ geo, openWO }: any) {
+function FieldNear({ geo, openWO, openInsp }: any) {
   const [radius, setRadius] = useState(1);
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState("");
@@ -5463,7 +5584,7 @@ function FieldNear({ geo, openWO }: any) {
     {data && data.items.length === 0 && <div className="fdCard muted">Nothing within {radius} mile{radius !== 1 ? "s" : ""}. Widen the radius above to see further work.</div>}
     {[...sites.entries()].map(([k, items]) => { const head = items[0]; return (<div key={k} style={{ marginBottom: 14 }}>
       <div className="fdJobHead"><b>{head.project_no || ""} {head.customer || ""}</b><span className="muted">{head.address || head.service || ""} · {head.distance_mi < 0.1 ? "you are here" : head.distance_mi.toFixed(1) + " mi"}</span></div>
-      {items.map((it: any) => <div key={it.kind + it.id} className="fdCard fdWOCard" onClick={() => { if (it.kind === "work_order") openWO(it.id); }} style={{ cursor: it.kind === "work_order" ? "pointer" : "default" }}>
+      {items.map((it: any) => <div key={it.kind + it.id} className="fdCard fdWOCard" onClick={() => { if (it.kind === "work_order") openWO(it.id); else if (it.kind === "inspection") openInsp(it.id); }} style={{ cursor: it.kind === "project" ? "default" : "pointer" }}>
         <span className="fdWOMain"><b>{it.kind === "work_order" ? `${it.display_no} — ` : ""}{it.title}</b><span className="muted">{FD_KIND[it.kind]}{it.scheduled_start ? " · " + new Date(it.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : ""}</span></span>
         <span className="fdWOSide">{it.mine && <span className="fdPill in_progress">Mine</span>}<span className="fdPill">{it.kind === "project" ? fdStageWord(it.status) : (fdStatusWord(it.status) || it.status)}</span></span>
       </div>)}

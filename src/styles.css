@@ -1497,3 +1497,5 @@ aside .cnt { background:#f59e0b; color:#231a00; }
 .fdNav button { flex: 1; min-height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: none; border: 0; font: inherit; font-size: 11px; font-weight: 600; color: var(--ds-faint); cursor: pointer; }
 .fdNav button.on { color: var(--ds-deep); }
 .fdArrive { display: flex; align-items: center; gap: 10px; border-color: #BFE3CF; background: #F0F9F2; }
+.fdProg { height: 8px; border-radius: 99px; background: #EEF2EE; overflow: hidden; margin-bottom: 12px; }
+.fdProg span { display: block; height: 100%; background: var(--ds-pine); border-radius: 99px; transition: width .25s; }
