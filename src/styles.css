@@ -276,16 +276,17 @@ aside.rail .sideHead { flex-direction: column; gap: 6px; }
 @media (max-width:720px){
 }
 
-.qRow { display:grid; grid-template-columns:22px 116px minmax(0,1fr) 84px 104px; gap:12px; align-items:center; padding:10px 14px; margin-bottom:8px; }
+.qRow { display:grid; grid-template-columns:22px 118px minmax(0,1fr) 100px 112px; gap:12px; align-items:center; padding:10px 14px; margin-bottom:8px; }
 .qCheck { display:flex; align-items:center; justify-content:center; }
 .qBadge { white-space:nowrap; text-align:center; overflow:hidden; }
 .qTitle { min-width:0; display:flex; flex-direction:column; gap:1px; }
 .qTitle b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .qTitle span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:12.5px; }
 .qQuick { display:flex; justify-content:flex-end; }
+.qQuick .btn { width:100px; font-size:12.5px; }
 .qDoneBtn { width:80px; }
-.qBtn { width:104px; height:32px; }
-@media (max-width:640px){ .qRow { grid-template-columns:22px minmax(0,1fr) 96px; } .qBadge, .qQuick { display:none; } .qBtn { width:96px; } }
+.qBtn { width:112px; height:32px; }
+@media (max-width:640px){ .qRow { grid-template-columns:22px minmax(0,1fr) 104px; } .qBadge, .qQuick { display:none; } .qBtn { width:104px; } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 
@@ -1432,7 +1433,7 @@ aside .cnt { background:#f59e0b; color:#231a00; }
 .card > table tbody tr.clickable:hover { background:var(--ds-hover); }
 .card > table tbody tr:last-child td { border-bottom:0; }
 /* work queue rows */
-.qRow { padding:12px 14px; margin-bottom:8px; display:flex; gap:12px; align-items:center; }
+.qRow { padding:12px 14px; margin-bottom:8px; }
 .qBadge { background:#eef3ef !important; color:var(--ds-ink) !important; border-radius:6px; font-weight:650; }
 .wTitle { display:inline-flex; align-items:center; gap:7px; }
 .wTitle svg { color:var(--ds-pine); }

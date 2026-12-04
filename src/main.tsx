@@ -3339,7 +3339,7 @@ function WorkQueue({ openLead, openJob, go, me }: any) {
       <span className="qCheck">{i.lead_id && i.type !== "approval" ? <input type="checkbox" checked={sel.has(i.id)} onChange={() => toggleSel(i.id)} onClick={e => e.stopPropagation()} style={{ width: 17, height: 17 }} /> : null}</span>
       <span className="tinyBadge qBadge">{LBL[i.type] || i.type}</span>
       <div className="qTitle"><b>{i.title}</b><span className="muted">{i.subtitle}</span></div>
-      <span className="qQuick">{i.type === "callback" ? <button className="btn ghost small qDoneBtn" onClick={() => doneQuick(i)}>✓ Done</button> : i.type === "lead_untouched" ? <button className="btn ghost small qDoneBtn" title="Assign this lead to me — it leaves the untouched pile" onClick={() => assignMine(i)}>👤 Mine</button> : null}</span>
+      <span className="qQuick">{i.type === "callback" ? <button className="btn ghost small qDoneBtn" onClick={() => doneQuick(i)}>Done</button> : i.type === "lead_untouched" ? <button className="btn ghost small qDoneBtn" title="Assign this lead to you — it leaves the untouched pile" onClick={() => assignMine(i)}>Assign to me</button> : null}</span>
       <button className="btn small qBtn" onClick={() => act(i)}>{i.primary?.label || "Open"}</button></div>)}
     {handling && <InboxHandleModal key={handling.id} item={handling} onClose={() => setHandling(null)} onDone={() => { setHandling(null); load(); }} openLead={openLead} go={go} />}
     {handlingOver && <OverdueHandleModal item={handlingOver} onClose={() => setHandlingOver(null)} onDone={() => { setHandlingOver(null); load(); }} openLead={openLead} />}
