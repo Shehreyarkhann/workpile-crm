@@ -1520,3 +1520,10 @@ aside .cnt { background:#f59e0b; color:#231a00; }
 .opKinds { display: flex; gap: 6px; margin: 8px 0; }
 .opKinds button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 12px; border-radius: 99px; border: 1px solid var(--line); background: #fff; font-size: 13px; font-weight: 600; color: var(--mut, #5B6B62); cursor: pointer; }
 .opKinds button.on { background: var(--ds-deep, #083B25); border-color: var(--ds-deep, #083B25); color: #fff; }
+.alertStack { position: fixed; top: 64px; right: 14px; z-index: 300; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 28px)); }
+.alertPop { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid var(--ds-line, #E3EAE4); border-left: 3px solid var(--ds-deep, #083B25); border-radius: 12px; box-shadow: 0 12px 32px rgba(16, 22, 19, .16); padding: 12px; }
+.alertIc { flex: none; width: 32px; height: 32px; border-radius: 9px; background: #EDF3EE; color: var(--ds-deep, #083B25); display: inline-flex; align-items: center; justify-content: center; }
+.alertActs { display: flex; flex-direction: column; gap: 4px; flex: none; }
+.bellIc { flex: none; width: 28px; height: 28px; border-radius: 8px; background: #EDF3EE; color: var(--ds-deep, #083B25); display: inline-flex; align-items: center; justify-content: center; }
+.bellItem { display: flex; gap: 9px; align-items: flex-start; }
+.fdAlert { display: flex; gap: 10px; align-items: flex-start; border-left: 3px solid var(--ds-deep); }
