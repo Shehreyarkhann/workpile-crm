@@ -5799,161 +5799,308 @@ function AlertPop({ n, onOpen, onClose }: any) {
 }
 
 
-// ---------- v137: Tank Compliance module ----------
+// ---------- Tank Compliance module (v137–v142) ----------
 const CMP_ST: Record<string, { w: string; c: string }> = { compliant: { w: "Compliant", c: "#0E5C3A" }, due_soon: { w: "Due soon", c: "#B45309" }, overdue: { w: "Overdue", c: "#B91C1C" }, failed: { w: "Failed — repair open", c: "#B91C1C" }, waived: { w: "Waived", c: "#5B6B62" } };
-const cmpD = (d?: string) => d ? new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
-function CmpChip({ status }: { status: string }) { const m = CMP_ST[status] || CMP_ST.compliant; return <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600, color: m.c }}><span style={{ width: 7, height: 7, borderRadius: 99, background: m.c }} />{m.w}</span>; }
-const CMP_COUNTIES = ["Suffolk", "Nassau", "Queens", "Brooklyn", "Bronx", "Manhattan", "Staten Island", "Westchester"];
-const CMP_JUR = ["NYSDEC PBS", "FDNY", "Suffolk County DOH", "Nassau County DOH", "Westchester County DOH", "NYC DEP"];
-const CMP_COMP_TYPES: [string, string][] = [["sump", "Sump"], ["catch_basin", "Catch basin"], ["atg", "ATG / tank monitoring"], ["alld", "ALLD"], ["spill_bucket", "Spill bucket"], ["overfill", "Overfill device"], ["cathodic", "Cathodic protection"], ["sensor", "Interstitial sensor"], ["piping", "Piping / lines"], ["dispenser", "Dispenser"], ["stp", "Submersible turbine pump"], ["other", "Other"]];
+const cmpD = (d: any) => d ? new Date(String(d).slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+const CMP_MONEY = (n: number) => "$" + Math.round(n || 0).toLocaleString();
+function CmpChip({ status }: any) { const s = CMP_ST[status] || CMP_ST.compliant; return <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600, color: s.c, whiteSpace: "nowrap" }}><span style={{ width: 7, height: 7, borderRadius: 99, background: s.c, display: "inline-block" }} />{s.w}</span>; }
+function CmpBar({ pct }: any) { return <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><span style={{ width: 72, height: 6, borderRadius: 99, background: "var(--ds-line)", display: "inline-block", overflow: "hidden" }}><span style={{ display: "block", height: "100%", width: pct + "%", background: pct >= 95 ? "#0E5C3A" : pct >= 80 ? "#B45309" : "#B91C1C" }} /></span><b style={{ fontSize: 13 }}>{pct}%</b></span>; }
+
 function CompliancePage({ me }: any) {
   const [tab, setTab] = useState("dash");
+  const [msg, setMsg] = useState("");
+  const [facSel, setFacSel] = useState<string | null>(null);
   const [ov, setOv] = useState<any>(null);
+  const canEdit = !!(me?.permissions?.can_edit ?? true);
+  const loadOv = async () => setOv(await api("/api/compliance/overview"));
+  useEffect(() => { loadOv().catch(() => {}); }, []);
+  const goFac = (fid: string) => { setFacSel(fid); setTab("facilities"); };
+  const tabs: [string, string][] = [["dash", "Dashboard"], ["facilities", "Facilities"], ["items", "Compliance items"], ["proposals", "Proposals"], ["checklists", "Checklists"], ["extract", "Extract & scan"]];
+  return (<div>
+    <div className="rowflex" style={{ justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 10 }}>
+      <div><h2 style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: "-0.022em" }}>Tank Compliance</h2><div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Petroleum tank testing, inspections & filings — every site, every due date, one place.</div></div>
+      {ov && <div style={{ textAlign: "right" }}><div style={{ fontSize: 26, fontWeight: 800, color: ov.compliance_pct >= 95 ? "#0E5C3A" : ov.compliance_pct >= 80 ? "#B45309" : "#B91C1C", lineHeight: 1 }}>{ov.compliance_pct}%</div><div className="muted" style={{ fontSize: 12 }}>portfolio compliant</div></div>}
+    </div>
+    {ov && <div style={{ display: "flex", borderTop: "1px solid var(--ds-line)", borderBottom: "1px solid var(--ds-line)", marginTop: 14, overflowX: "auto" }}>
+      {[[`${ov.counts.overdue}`, "Overdue", ov.counts.overdue ? "#B91C1C" : undefined], [`${ov.counts.failed}`, "Failed — repair open", ov.counts.failed ? "#B91C1C" : undefined], [`${ov.counts.due_soon}`, "Due in 60 days", undefined], [`${ov.facilities.length}`, "Facilities", undefined], [`${ov.proposals_open}`, "Open proposals", undefined], [CMP_MONEY(ov.proposals_value || 0), "Proposal pipeline", undefined]].map(([v, l, c]: any, i) => <div key={i} style={{ padding: "10px 18px 10px 0", marginRight: 18, borderRight: i < 5 ? "1px solid var(--ds-line)" : undefined, minWidth: 92 }}><div style={{ fontSize: 19, fontWeight: 800, color: c || "inherit" }}>{v}</div><div className="muted" style={{ fontSize: 11.5, whiteSpace: "nowrap" }}>{l}</div></div>)}
+    </div>}
+    <div className="rowflex" style={{ gap: 6, marginTop: 14, flexWrap: "wrap" }}>{tabs.map(([k, l]) => <button key={k} className={"chip" + (tab === k ? " on" : "")} onClick={() => setTab(k)}>{l}</button>)}</div>
+    {msg && <div style={{ marginTop: 10, fontSize: 13, background: "#EEF6F0", border: "1px solid var(--ds-line)", borderRadius: 8, padding: "8px 12px" }}>{msg}</div>}
+    {tab === "dash" && <CmpDash ov={ov} setMsg={setMsg} goFac={goFac} canEdit={canEdit} reload={loadOv} setTab={setTab} />}
+    {tab === "facilities" && <CmpFacilities setMsg={setMsg} canEdit={canEdit} sel={facSel} setSel={setFacSel} />}
+    {tab === "items" && <CmpItems goFac={goFac} />}
+    {tab === "proposals" && <CmpProposals setMsg={setMsg} canEdit={canEdit} />}
+    {tab === "checklists" && <CmpChecklists setMsg={setMsg} canEdit={canEdit} />}
+    {tab === "extract" && <CmpExtract setMsg={setMsg} canEdit={canEdit} />}
+  </div>);
+}
+
+function CmpObRow({ o, goFac, canEdit, setMsg, after }: any) {
+  const [busy, setBusy] = useState(false);
+  const propose = async () => { setBusy(true); try { const r = await api(`/api/compliance/obligations/${o.id}/propose`, { method: "POST", body: {} }); setMsg(`Proposal #${r.number} drafted for the additional work (${CMP_MONEY(r.total)}) — it's on the lead for ${o.client_name}, ready to review and send.`); if (after) after(); } finally { setBusy(false); } };
+  return (<div className="rowflex" style={{ justifyContent: "space-between", gap: 10, padding: "8px 0", borderBottom: "1px solid var(--ds-line)" }}>
+    <div style={{ minWidth: 0, cursor: goFac ? "pointer" : undefined }} onClick={() => goFac && o.facility_id && goFac(o.facility_id)}>
+      <div style={{ fontSize: 13.5, fontWeight: 600 }}>{o.name} {o.status === "failed" || o.status === "overdue" ? <span style={{ color: "#B91C1C" }}>· due {cmpD(o.next_due)}</span> : <span className="muted" style={{ fontWeight: 400 }}>· due {cmpD(o.next_due)}</span>}</div>
+      <div className="muted" style={{ fontSize: 12.5 }}>{o.client_name} · {o.facility_name} · {o.tank_label} · {o.component_label}{o.last_event?.description ? ` — ${o.last_event.description}` : ""}</div>
+    </div>
+    <span className="rowflex" style={{ gap: 10, flexShrink: 0 }}><CmpChip status={o.status} />{(o.status === "failed" || o.status === "overdue") && canEdit && <button className="btn small" disabled={busy} onClick={propose}>{busy ? "…" : "Propose fix"}</button>}</span>
+  </div>);
+}
+
+function CmpDash({ ov, setMsg, goFac, canEdit, reload, setTab }: any) {
+  const [widgets, setWidgets] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("wp_cmp_widgets") || "null") || ["attention", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries"]; } catch { return ["attention", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries"]; } });
+  const [custom, setCustom] = useState(false);
+  const WDEF: [string, string][] = [["attention", "Needs attention"], ["due", "Due in 60 days"], ["facilities", "Facilities"], ["proposals", "Open proposals"], ["counties", "County board"], ["repairs", "Repairs"], ["activity", "Recent activity"], ["expiries", "Filings & expiries"]];
+  const toggleW = (k: string) => { const n = widgets.includes(k) ? widgets.filter(x => x !== k) : [...widgets, k]; setWidgets(n); localStorage.setItem("wp_cmp_widgets", JSON.stringify(n)); };
+  if (!ov) return <div className="card" style={{ marginTop: 14 }}>Loading…</div>;
+  if (!ov.facilities.length) return (<div className="card" style={{ marginTop: 14 }}><b>No compliance data yet.</b><p className="muted" style={{ fontSize: 13 }}>Load the sample portfolio to see the module working, or add your first client and facility in the Facilities tab.</p><button className="btn primary" onClick={async () => { await api("/api/compliance/seed-demo", { method: "POST", body: {} }); setMsg("Sample portfolio loaded."); reload(); }}>Load sample data</button></div>);
+  const attention = [...ov.items.filter((o: any) => o.status === "failed"), ...ov.items.filter((o: any) => o.status === "overdue")];
+  return (<div>
+    <div className="rowflex" style={{ justifyContent: "flex-end", marginTop: 10 }}><button className="btn ghost small" onClick={() => setCustom(!custom)}>{custom ? "Done" : "Customize dashboard"}</button></div>
+    {custom && <div className="card" style={{ marginBottom: 12 }}><div className="secLabel">Show on this dashboard</div><div className="rowflex" style={{ gap: 14, flexWrap: "wrap", marginTop: 6 }}>{WDEF.map(([k, l]) => <label key={k} style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 13 }}><input type="checkbox" style={{ width: 16, height: 16 }} checked={widgets.includes(k)} onChange={() => toggleW(k)} />{l}</label>)}</div></div>}
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(360px,1fr))", gap: 12 }}>
+      {widgets.includes("attention") && <div className="card"><div className="secLabel" style={{ color: attention.length ? "#B91C1C" : undefined }}>Needs attention — {attention.length}</div>{attention.length ? attention.slice(0, 8).map((o: any) => <CmpObRow key={o.id} o={o} goFac={goFac} canEdit={canEdit} setMsg={setMsg} after={reload} />) : <div className="muted" style={{ fontSize: 13 }}>Nothing overdue, nothing failed. Clean board.</div>}</div>}
+      {widgets.includes("due") && <div className="card"><div className="secLabel">Due in the next 60 days</div>{ov.items.filter((o: any) => o.status === "due_soon").length ? ov.items.filter((o: any) => o.status === "due_soon").slice(0, 8).map((o: any) => <CmpObRow key={o.id} o={o} goFac={goFac} canEdit={canEdit} setMsg={setMsg} after={reload} />) : <div className="muted" style={{ fontSize: 13 }}>Nothing coming due in 60 days.</div>}</div>}
+      {widgets.includes("proposals") && <div className="card"><div className="secLabel">Open proposals</div><div className="rowflex" style={{ gap: 26 }}><span><div style={{ fontSize: 22, fontWeight: 800 }}>{ov.proposals_open}</div><div className="muted" style={{ fontSize: 12 }}>open</div></span><span><div style={{ fontSize: 22, fontWeight: 800 }}>{CMP_MONEY(ov.proposals_value || 0)}</div><div className="muted" style={{ fontSize: 12 }}>pipeline value</div></span></div><button className="btn ghost small" style={{ marginTop: 8 }} onClick={() => setTab("proposals")}>Open proposals →</button></div>}
+      {widgets.includes("counties") && <div className="card"><div className="secLabel">Counties</div>{(ov.counties || []).map((c: any) => <div key={c.county} className="rowflex" style={{ justifyContent: "space-between", padding: "7px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13 }}><span><b>{c.county}</b> <span className="muted">· {c.facilities} facilit{c.facilities === 1 ? "y" : "ies"}</span></span><span className="rowflex" style={{ gap: 10 }}><b>{c.compliance_pct}%</b>{c.overdue + c.failed > 0 && <span style={{ color: "#B91C1C", fontWeight: 700 }}>{c.overdue + c.failed} open</span>}</span></div>)}</div>}
+      {widgets.includes("repairs") && <div className="card"><div className="secLabel">Latest repairs</div>{ov.recent_repairs.length ? ov.recent_repairs.slice(0, 6).map((e: any) => <div key={e.id} style={{ padding: "7px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13, cursor: "pointer" }} onClick={() => goFac(e.facility_id)}><b>{cmpD(e.event_date)}</b> · {e.facility_name} · {e.tank_label} — {e.component_label}<div className="muted">{e.description}</div></div>) : <div className="muted" style={{ fontSize: 13 }}>No repairs logged yet.</div>}</div>}
+      {widgets.includes("expiries") && <div className="card"><div className="secLabel">Registration & permit expiries</div>{(ov.expiries || []).length ? ov.expiries.map((o: any) => <CmpObRow key={o.id} o={o} goFac={goFac} canEdit={canEdit} setMsg={setMsg} after={reload} />) : <div className="muted" style={{ fontSize: 13 }}>No facility filings on file.</div>}</div>}
+      {widgets.includes("activity") && <div className="card"><div className="secLabel">Recent activity</div>{(ov.activity || []).map((e: any) => <div key={e.id} style={{ padding: "7px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13, cursor: "pointer" }} onClick={() => e.facility_id && goFac(e.facility_id)}><b>{cmpD(e.event_date)}</b> · {e.facility_name} · {e.tank_label || ""} {e.component_label || ""} — <span style={{ textTransform: "capitalize" }}>{e.event_type}</span>{e.result ? ` (${e.result})` : ""}<div className="muted">{e.description}</div></div>)}</div>}
+    </div>
+    {widgets.includes("facilities") && <div className="card" style={{ marginTop: 12 }}><div className="secLabel">Facilities</div><div style={{ overflowX: "auto" }}><table className="tbl" style={{ width: "100%", fontSize: 13 }}><thead><tr><th style={{ textAlign: "left" }}>Facility</th><th style={{ textAlign: "left" }}>Client</th><th style={{ textAlign: "left" }}>County</th><th>Tanks</th><th style={{ textAlign: "left" }}>Compliance</th><th style={{ textAlign: "left" }}>Status</th></tr></thead><tbody>{ov.facilities.map((f: any) => <tr key={f.id} onClick={() => goFac(f.id)} style={{ cursor: "pointer" }}><td><b>{f.name}</b><div className="muted" style={{ fontSize: 12 }}>{f.city}</div></td><td>{f.client_name}</td><td>{f.county}</td><td style={{ textAlign: "center" }}>{f.tanks}</td><td><CmpBar pct={f.compliance_pct} /></td><td>{f.counts.failed ? <span style={{ color: "#B91C1C", fontWeight: 700 }}>{f.counts.failed} failed</span> : f.counts.overdue ? <span style={{ color: "#B91C1C", fontWeight: 700 }}>{f.counts.overdue} overdue</span> : f.counts.due_soon ? <span style={{ color: "#B45309", fontWeight: 700 }}>{f.counts.due_soon} due soon</span> : <span style={{ color: "#0E5C3A", fontWeight: 600 }}>On track</span>}</td></tr>)}</tbody></table></div></div>}
+  </div>);
+}
+
+function CmpRecordForm({ title, onSave }: any) {
+  const [f, setF] = useState<any>({ event_date: new Date().toISOString().slice(0, 10), result: "pass" });
+  return (<div style={{ background: "var(--ds-hover)", borderRadius: 8, padding: 10, margin: "8px 0" }}><div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>{title}</div><div className="rowflex" style={{ gap: 8, flexWrap: "wrap" }}>
+    <select style={{ width: 130 }} value={f.result} onChange={e => setF({ ...f, result: e.target.value })}><option value="pass">Passed</option><option value="fail">Failed</option><option value="na">Completed (n/a)</option></select>
+    <input type="date" style={{ width: 150 }} value={f.event_date} onChange={e => setF({ ...f, event_date: e.target.value })} />
+    <input placeholder="Note — what was done, readings, findings…" style={{ flex: 1, minWidth: 200 }} value={f.description || ""} onChange={e => setF({ ...f, description: e.target.value })} />
+    <button className="btn primary small" onClick={() => onSave(f)}>Save</button>
+  </div></div>);
+}
+
+function CmpFacilities({ setMsg, canEdit, sel, setSel }: any) {
   const [clients, setClients] = useState<any[]>([]);
   const [facs, setFacs] = useState<any[]>([]);
-  const [openFac, setOpenFac] = useState<string>("");
-  const [msg, setMsg] = useState("");
-  const [widgets, setWidgets] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("wp_cmp_widgets") || "") || ["score", "overdue", "due", "repairs", "upcoming", "facilities"]; } catch { return ["score", "overdue", "due", "repairs", "upcoming", "facilities"]; } });
-  const [customizing, setCustomizing] = useState(false);
-  const load = async () => { const [o, c, f] = await Promise.all([api("/api/compliance/overview"), api("/api/compliance/clients"), api("/api/compliance/facilities")]); setOv(o); setClients(c || []); setFacs(f || []); };
-  useEffect(() => { load().catch(() => {}); }, []);
-  const toggleW = (w: string) => { const next = widgets.includes(w) ? widgets.filter(x => x !== w) : [...widgets, w]; setWidgets(next); try { localStorage.setItem("wp_cmp_widgets", JSON.stringify(next)); } catch { } };
-  const WDEF: [string, string][] = [["score", "Compliance score"], ["overdue", "Overdue & failed"], ["due", "Due in 60 days"], ["repairs", "Repairs"], ["upcoming", "Upcoming"], ["facilities", "Facilities"]];
-  const obRow = (o: any) => (<div key={o.id} className="rowflex" style={{ justifyContent: "space-between", padding: "7px 0", borderBottom: "1px solid var(--ds-line)" }}><span style={{ fontSize: 13 }}><b>{o.name}</b> <span className="muted">· {o.facility_name} · {o.tank_label} · {o.component_label}</span></span><span className="rowflex" style={{ gap: 10 }}><span className="muted" style={{ fontSize: 12 }}>{o.next_due ? "Due " + cmpD(o.next_due) : ""}</span><CmpChip status={o.status} /></span></div>);
-  return (<div>
-    <div className="rowflex" style={{ justifyContent: "space-between", alignItems: "flex-start" }}><div><h2 className="pt">Tank Compliance</h2><div className="muted" style={{ fontSize: 13 }}>Petroleum tank compliance across Long Island, NYC & Westchester — every client, facility, tank and component, with its testing status.</div></div>{tab === "dash" && <button className="btn ghost small" onClick={() => setCustomizing(!customizing)}>{customizing ? "Done" : "Customize dashboard"}</button>}</div>
-    <div className="rowflex" style={{ gap: 6, margin: "12px 0" }}>{[["dash", "Dashboard"], ["facilities", "Facilities"], ["items", "Compliance Items"], ["proposals", "Proposals"], ["checklists", "Checklists"], ["extract", "Extract"]].map(([k, l]) => <button key={k} className={"chip" + (tab === k ? " on" : "")} onClick={() => setTab(k)}>{l}</button>)}</div>
-    {msg && <div className="ok" style={{ marginBottom: 10 }}>{msg}</div>}
-    {customizing && tab === "dash" && <div className="card" style={{ marginBottom: 12 }}><div className="secLabel">Dashboard widgets — show or hide</div><div className="rowflex" style={{ gap: 14, flexWrap: "wrap" }}>{WDEF.map(([k, l]) => <label key={k} className="rowflex" style={{ gap: 6, fontSize: 13 }}><input type="checkbox" style={{ width: 16, height: 16, flex: "none" }} checked={widgets.includes(k)} onChange={() => toggleW(k)} />{l}</label>)}</div></div>}
-    {!ov ? <div className="card">Loading…</div> : ov.total === 0 && facs.length === 0 && tab !== "facilities" ? (<div className="card" style={{ textAlign: "center", padding: 30 }}><h3 style={{ margin: "0 0 6px" }}>No compliance data yet</h3><p className="muted" style={{ maxWidth: 520, margin: "0 auto 14px" }}>Load the sample dataset (5-tank reference facility in mixed states, plus Queens and Westchester sites) to see the dashboard work, or start by adding your first client under Facilities.</p><div className="rowflex" style={{ justifyContent: "center", gap: 8 }}><button className="btn primary" onClick={async () => { const r = await api("/api/compliance/seed-demo", { method: "POST", body: {} }); setMsg(r.seeded ? "Sample data loaded." : "Sample data is already present."); load(); }}>Load sample data</button><button className="btn ghost" onClick={() => setTab("facilities")}>Add a client</button></div></div>) : (<>
-      {tab === "dash" && (<div>
-        {widgets.includes("score") && <div className="card" style={{ marginBottom: 12 }}><div className="rowflex" style={{ gap: 26, flexWrap: "wrap" }}><span><div className="secLabel">Portfolio compliance</div><div style={{ fontSize: 30, fontWeight: 800, letterSpacing: "-0.02em" }}>{ov.compliance_pct}%</div></span><span><div className="secLabel">Clients / Facilities</div><div style={{ fontSize: 20, fontWeight: 700 }}>{ov.clients} / {ov.facilities.length}</div></span><span><div className="secLabel">Overdue</div><div style={{ fontSize: 20, fontWeight: 700, color: ov.counts.overdue ? "#B91C1C" : undefined }}>{ov.counts.overdue}</div></span><span><div className="secLabel">Failed — repair open</div><div style={{ fontSize: 20, fontWeight: 700, color: ov.open_repairs ? "#B91C1C" : undefined }}>{ov.open_repairs}</div></span><span><div className="secLabel">Due in 60 days</div><div style={{ fontSize: 20, fontWeight: 700, color: ov.counts.due_soon ? "#B45309" : undefined }}>{ov.counts.due_soon}</div></span></div></div>}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(330px,1fr))", gap: 12 }}>
-          {widgets.includes("overdue") && <div className="card"><div className="secLabel">Overdue & failed — worst first</div>{ov.overdue.length ? ov.overdue.slice(0, 8).map(obRow) : <div className="muted" style={{ fontSize: 13 }}>Nothing overdue. </div>}</div>}
-          {widgets.includes("due") && <div className="card"><div className="secLabel">Due in the next 60 days</div>{ov.due_soon.length ? ov.due_soon.slice(0, 8).map(obRow) : <div className="muted" style={{ fontSize: 13 }}>Nothing due in 60 days.</div>}</div>}
-          {widgets.includes("repairs") && <div className="card"><div className="secLabel">Repairs — latest completed</div>{ov.recent_repairs.length ? ov.recent_repairs.map((r: any) => <div key={r.id} style={{ padding: "7px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13 }}><b>{cmpD(r.event_date)}</b> · {r.facility_name} · {r.tank_label} · {r.component_label}<div className="muted">{r.description}</div></div>) : <div className="muted" style={{ fontSize: 13 }}>No repairs logged yet.</div>}</div>}
-          {widgets.includes("upcoming") && <div className="card"><div className="secLabel">Upcoming — next due dates</div>{ov.upcoming.length ? ov.upcoming.map(obRow) : <div className="muted" style={{ fontSize: 13 }}>Nothing scheduled.</div>}</div>}
-          {widgets.includes("facilities") && <div className="card"><div className="secLabel">Facilities</div>{ov.facilities.map((f: any) => <div key={f.id} className="rowflex" style={{ justifyContent: "space-between", padding: "7px 0", borderBottom: "1px solid var(--ds-line)", cursor: "pointer" }} onClick={() => { setOpenFac(f.id); setTab("facilities"); }}><span style={{ fontSize: 13 }}><b>{f.name}</b> <span className="muted">· {f.client_name} · {f.county}</span></span><span className="rowflex" style={{ gap: 10 }}><span style={{ fontWeight: 700 }}>{f.compliance_pct}%</span>{f.at_risk ? <span style={{ color: "#B91C1C", fontSize: 12, fontWeight: 700 }}>AT RISK</span> : <span style={{ color: "#0E5C3A", fontSize: 12, fontWeight: 700 }}>OK</span>}</span></div>)}</div>}
-        </div>
-      </div>)}
-      {tab === "facilities" && <CmpFacilities clients={clients} facs={facs} openFac={openFac} setOpenFac={setOpenFac} reload={load} setMsg={setMsg} canEdit={me?.permissions?.modules?.compliance !== "view"} />}
-      {tab === "items" && <CmpItems clients={clients} />}
-      {tab === "proposals" && <CmpProposals facs={facs} setMsg={setMsg} canEdit={me?.permissions?.modules?.compliance !== "view"} />}
-      {tab === "checklists" && <CmpChecklists facs={facs} setMsg={setMsg} canEdit={me?.permissions?.modules?.compliance !== "view"} />}
-      {tab === "extract" && <CmpExtract setMsg={setMsg} reload={load} canEdit={me?.permissions?.modules?.compliance !== "view"} />}
-    </>)}
+  const [q, setQ] = useState("");
+  const reload = async () => { const ov = await api("/api/compliance/overview"); setFacs(ov.facilities); setClients(await api("/api/compliance/clients")); };
+  useEffect(() => { reload().catch(() => {}); }, []);
+  const shown = facs.filter(f => !q || (f.name + f.client_name + f.county).toLowerCase().includes(q.toLowerCase()));
+  return (<div style={{ display: "grid", gridTemplateColumns: "290px 1fr", gap: 14, marginTop: 14, alignItems: "start" }} className="cmpGrid">
+    <div>
+      <input placeholder="Search facilities…" value={q} onChange={e => setQ(e.target.value)} style={{ marginBottom: 8 }} />
+      <div className="card" style={{ padding: 6 }}>
+        {shown.map(f => <div key={f.id} onClick={() => setSel(f.id)} style={{ padding: "9px 10px", borderRadius: 8, cursor: "pointer", background: sel === f.id ? "var(--ds-hover)" : undefined, borderBottom: "1px solid var(--ds-line)" }}>
+          <div className="rowflex" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 13.5 }}>{f.name}</b><b style={{ fontSize: 13, color: f.compliance_pct >= 95 ? "#0E5C3A" : f.compliance_pct >= 80 ? "#B45309" : "#B91C1C" }}>{f.compliance_pct}%</b></div>
+          <div className="muted" style={{ fontSize: 12 }}>{f.client_name} · {f.county} · {f.tanks} tank{f.tanks === 1 ? "" : "s"}{f.counts.failed + f.counts.overdue > 0 ? <span style={{ color: "#B91C1C", fontWeight: 700 }}> · {f.counts.failed + f.counts.overdue} need attention</span> : ""}</div>
+        </div>)}
+        {!shown.length && <div className="muted" style={{ padding: 10, fontSize: 13 }}>No facilities match.</div>}
+      </div>
+      {canEdit && <CmpAddFacility clients={clients} setMsg={setMsg} reload={reload} />}
+      {canEdit && <CmpImport setMsg={setMsg} reload={reload} />}
+    </div>
+    <div>{sel ? <CmpFacilityDetail key={sel} facId={sel} setMsg={setMsg} canEdit={canEdit} /> : <div className="card"><b>Pick a facility</b><p className="muted" style={{ fontSize: 13 }}>Choose a site on the left to see its tanks, components, every test and filing, repairs, documents, and the projects and proposals connected to it.</p></div>}</div>
   </div>);
 }
 
-const CMP_MONEY = (n: number) => "$" + Math.round(n || 0).toLocaleString();
-function CmpProposals({ facs, setMsg, canEdit }: any) {
-  const [list, setList] = useState<any[]>([]);
-  const [facId, setFacId] = useState("");
-  const [nl, setNl] = useState<any>({});
-  const load = async () => setList(await api("/api/compliance/proposals"));
-  useEffect(() => { load().catch(() => {}); }, []);
-  const patch = async (id: string, body: any) => { await api("/api/compliance/proposals/" + id, { method: "PATCH", body }); load(); };
-  return (<div>
-    {canEdit && <div className="card" style={{ marginBottom: 12 }}><div className="secLabel">Generate a three-year compliance proposal</div><div className="rowflex" style={{ gap: 8 }}><select value={facId} onChange={e => setFacId(e.target.value)} style={{ width: 320 }}><option value="">Select a facility…</option>{facs.map((f: any) => <option key={f.id} value={f.id}>{f.name} — {f.client_name}</option>)}</select><button className="btn primary" disabled={!facId} onClick={async () => { const p = await api("/api/compliance/proposals/generate", { method: "POST", body: { facility_id: facId } }); setMsg("Proposal generated from the facility's obligations — " + p.lines.length + " required lines priced from the price book."); load(); }}>Generate 3-year proposal</button></div><div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>Every obligation due in the next 36 months, counted by year and priced from the price book. Add recommended work below — it stays in its own section.</div></div>}
-    {list.map(p => (<div key={p.id} className="card" style={{ marginBottom: 12 }}>
-      <div className="rowflex" style={{ justifyContent: "space-between" }}><div><b>{p.title}</b><div className="muted" style={{ fontSize: 12.5 }}>{p.client_name} · {p.county} County · status: <b>{p.status}</b></div></div><div className="rowflex" style={{ gap: 6 }}>{canEdit && p.status === "draft" && <button className="btn small" onClick={() => patch(p.id, { status: "sent" })}>Mark sent</button>}{canEdit && p.status === "sent" && <><button className="btn small primary" onClick={() => patch(p.id, { status: "approved" })}>Approve</button><button className="btn small ghost" onClick={() => patch(p.id, { status: "declined" })}>Decline</button></>}</div></div>
-      <div className="rowflex" style={{ gap: 22, margin: "10px 0", flexWrap: "wrap" }}><span><div className="secLabel">Required total</div><b style={{ fontSize: 17 }}>{CMP_MONEY(p.totals.required)}</b></span><span><div className="secLabel">Recommended total</div><b style={{ fontSize: 17 }}>{CMP_MONEY(p.totals.recommended)}</b></span><span><div className="secLabel">Year 1</div><b>{CMP_MONEY(p.totals.y1)}</b></span><span><div className="secLabel">Year 2</div><b>{CMP_MONEY(p.totals.y2)}</b></span><span><div className="secLabel">Year 3</div><b>{CMP_MONEY(p.totals.y3)}</b></span></div>
-      {[["required", "Required — regulation-driven"], ["recommended", "Recommended — best practice"]].map(([sec, label]) => (<div key={sec} style={{ marginTop: 8 }}><div className="secLabel">{label}</div>{p.lines.filter((l: any) => l.section === sec).map((l: any) => <div key={l.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13 }}><span>{l.service} <span className="muted">· {l.scope} · {l.occurrences}× in term (Y1 {l.years.y1 || 0} / Y2 {l.years.y2 || 0} / Y3 {l.years.y3 || 0})</span></span><span className="rowflex" style={{ gap: 8 }}><b>{CMP_MONEY(l.line_total)}</b>{canEdit && p.status === "draft" && <button className="btn ghost small" onClick={async () => { await api(`/api/compliance/proposals/${p.id}/lines/${l.id}`, { method: "DELETE" }); load(); }}>✕</button>}</span></div>)}{!p.lines.some((l: any) => l.section === sec) && <div className="muted" style={{ fontSize: 12.5 }}>None yet.</div>}</div>))}
-      {canEdit && p.status === "draft" && <div className="rowflex" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}><select style={{ width: 150 }} value={nl[p.id]?.section || "recommended"} onChange={e => setNl({ ...nl, [p.id]: { ...nl[p.id], section: e.target.value } })}><option value="recommended">Recommended</option><option value="required">Required</option></select><input placeholder="Service" style={{ width: 240 }} value={nl[p.id]?.service || ""} onChange={e => setNl({ ...nl, [p.id]: { ...nl[p.id], service: e.target.value } })} /><input placeholder="Scope" style={{ width: 180 }} value={nl[p.id]?.scope || ""} onChange={e => setNl({ ...nl, [p.id]: { ...nl[p.id], scope: e.target.value } })} /><input type="number" placeholder="Times in term" style={{ width: 110 }} value={nl[p.id]?.occurrences || ""} onChange={e => setNl({ ...nl, [p.id]: { ...nl[p.id], occurrences: e.target.value } })} /><input type="number" placeholder="Unit $" style={{ width: 100 }} value={nl[p.id]?.unit_price || ""} onChange={e => setNl({ ...nl, [p.id]: { ...nl[p.id], unit_price: e.target.value } })} /><button className="btn ghost small" onClick={async () => { const b = nl[p.id] || {}; if (!b.service) return; await api(`/api/compliance/proposals/${p.id}/lines`, { method: "POST", body: b }); setNl({ ...nl, [p.id]: {} }); load(); }}>Add line</button></div>}
-    </div>))}
-    {!list.length && <div className="card muted" style={{ fontSize: 13 }}>No proposals yet — generate one from a facility above.</div>}
-  </div>);
+function CmpAddFacility({ clients, setMsg, reload }: any) {
+  const [cf, setCf] = useState<any>({}); const [ff, setFf] = useState<any>({});
+  return (<div className="card" style={{ marginTop: 12 }}><div className="secLabel">Add client / facility</div>
+    <div className="rowflex" style={{ gap: 6, marginTop: 6 }}><input placeholder="New client name" value={cf.name || ""} onChange={e => setCf({ name: e.target.value })} /><button className="btn small" onClick={async () => { if (!cf.name) return; await api("/api/compliance/clients", { method: "POST", body: cf }); setMsg("Client added."); setCf({}); reload(); }}>Add</button></div>
+    <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
+      <select value={ff.client_id || ""} onChange={e => setFf({ ...ff, client_id: e.target.value })}><option value="">Client…</option>{clients.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+      <input placeholder="Facility name" value={ff.name || ""} onChange={e => setFf({ ...ff, name: e.target.value })} />
+      <div className="rowflex" style={{ gap: 6 }}><input placeholder="City" value={ff.city || ""} onChange={e => setFf({ ...ff, city: e.target.value })} /><input placeholder="County" value={ff.county || ""} onChange={e => setFf({ ...ff, county: e.target.value })} /></div>
+      <input placeholder="Jurisdictions (NYSDEC PBS, FDNY, County DOH…)" value={ff.jurisdictions || ""} onChange={e => setFf({ ...ff, jurisdictions: e.target.value })} />
+      <input placeholder="PBS ID" value={ff.pbs_id || ""} onChange={e => setFf({ ...ff, pbs_id: e.target.value })} />
+      <button className="btn primary small" onClick={async () => { if (!ff.client_id || !ff.name) return; await api("/api/compliance/facilities", { method: "POST", body: ff }); setMsg("Facility added — its registration renewals were created automatically."); setFf({}); reload(); }}>Add facility</button>
+    </div></div>);
 }
-function CmpChecklists({ facs, setMsg, canEdit }: any) {
-  const [data, setData] = useState<any>(null);
-  const [run, setRun] = useState<any>(null);
-  const [answers, setAnswers] = useState<any>({});
-  const [tanks, setTanks] = useState<any[]>([]);
-  const load = async () => setData(await api("/api/compliance/checklists"));
-  useEffect(() => { load().catch(() => {}); }, []);
-  if (!data) return <div className="card">Loading…</div>;
-  const pickFac = async (fid: string) => { setRun({ ...run, facility_id: fid }); if (fid) { const t = await api("/api/compliance/facilities/" + fid); setTanks(t.tanks || []); } };
-  return (<div>
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: 12 }}>
-      {data.templates.map((t: any) => <div key={t.id} className="card"><div className="rowflex" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 14 }}>{t.name}</b><span className="muted" style={{ fontSize: 12 }}>{t.category}</span></div><div className="muted" style={{ fontSize: 12.5, margin: "4px 0 10px" }}>{t.items.length} checkpoints · version {t.version}</div>{canEdit && <button className="btn small" onClick={() => { setRun({ template_id: t.id, name: t.name, items: t.items, facility_id: "", tank_id: "" }); setAnswers({}); setTanks([]); }}>Run checklist</button>}</div>)}
-    </div>
-    {run && <div className="card" style={{ marginTop: 12 }}><div className="rowflex" style={{ justifyContent: "space-between" }}><b>{run.name}</b><button className="btn ghost small" onClick={() => setRun(null)}>Close</button></div>
-      <div className="rowflex" style={{ gap: 8, margin: "10px 0", flexWrap: "wrap" }}><select style={{ width: 260 }} value={run.facility_id} onChange={e => pickFac(e.target.value)}><option value="">Select facility…</option>{facs.map((f: any) => <option key={f.id} value={f.id}>{f.name}</option>)}</select><select style={{ width: 220 }} value={run.tank_id} onChange={e => setRun({ ...run, tank_id: e.target.value })}><option value="">Whole facility</option>{tanks.map((t: any) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></div>
-      {run.items.map((it: string, i: number) => <div key={i} className="rowflex" style={{ justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--ds-line)" }}><span style={{ fontSize: 13 }}>{it}</span><span className="rowflex" style={{ gap: 4 }}>{["pass", "fail", "na"].map(v => <button key={v} className={"chip" + (answers[i] === v ? " on" : "")} style={answers[i] === v ? { background: v === "fail" ? "#B91C1C" : "#0E5C3A", color: "#fff", borderColor: "transparent" } : {}} onClick={() => setAnswers({ ...answers, [i]: v })}>{v === "na" ? "N/A" : v[0].toUpperCase() + v.slice(1)}</button>)}</span></div>)}
-      <button className="btn primary" style={{ marginTop: 12 }} disabled={!run.facility_id} onClick={async () => { const r = await api("/api/compliance/checklists/runs", { method: "POST", body: { template_id: run.template_id, facility_id: run.facility_id, tank_id: run.tank_id || undefined, answers } }); setMsg(r.result === "fail" ? `Checklist submitted — ${r.failed_items} item(s) failed. The failures are on the facility record.` : "Checklist submitted — all items passed."); setRun(null); load(); }}>Submit checklist</button>
-    </div>}
-    <div className="card" style={{ marginTop: 12 }}><div className="secLabel">Recent completed checklists</div>{data.runs.length ? data.runs.map((r: any) => <div key={r.id} className="rowflex" style={{ justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13 }}><span><b>{r.template_name}</b> <span className="muted">· {r.facility_name || ""}</span></span><span style={{ color: r.result === "fail" ? "#B91C1C" : "#0E5C3A", fontWeight: 600 }}>{r.result === "fail" ? `${r.failed_items} failed` : "Passed"} · {cmpD(String(r.completed_at).slice(0, 10))}</span></div>) : <div className="muted" style={{ fontSize: 13 }}>None completed yet.</div>}</div>
-  </div>);
+
+function CmpImport({ setMsg, reload }: any) {
+  const [csv, setCsv] = useState(""); const [busy, setBusy] = useState(false); const [open, setOpen] = useState(false);
+  if (!open) return <div className="card" style={{ marginTop: 12 }}><button className="btn ghost small" onClick={() => setOpen(true)}>Import tracker (CSV)…</button></div>;
+  return (<div className="card" style={{ marginTop: 12 }}><div className="secLabel">Import from the current tracker (CSV)</div><p className="muted" style={{ fontSize: 12.5, margin: "2px 0 8px" }}>Columns: client, facility, city, county, jurisdictions, pbs_id, tank_label, tank_type, capacity_gal, product, install_date. One row per tank; clients and facilities match by name; every tank gets the standard component set with its obligations.</p><textarea rows={5} value={csv} onChange={e => setCsv(e.target.value)} placeholder={"client,facility,city,county,pbs_id,tank_label,tank_type,capacity_gal,product,install_date"} style={{ width: "100%" }} /><div className="rowflex" style={{ gap: 8, marginTop: 8 }}><button className="btn primary small" disabled={busy || csv.trim().length < 30} onClick={async () => { setBusy(true); try { const r = await api("/api/compliance/import", { method: "POST", body: { csv } }); setMsg(`Import done — ${r.clients} new client(s), ${r.facilities} new facilities, ${r.tanks} tank(s).${r.errors.length ? " Issues: " + r.errors.slice(0, 3).join("; ") : ""}`); setCsv(""); setOpen(false); reload(); } finally { setBusy(false); } }}>Import CSV</button><button className="btn ghost small" onClick={() => setOpen(false)}>Cancel</button></div></div>);
 }
-function CmpExtract({ setMsg, reload, canEdit }: any) {
-  const [text, setText] = useState("");
-  const [queue, setQueue] = useState<any[]>([]);
-  const load = async () => setQueue(await api("/api/compliance/extractions"));
-  useEffect(() => { load().catch(() => {}); }, []);
-  return (<div>
-    {canEdit && <div className="card" style={{ marginBottom: 12 }}><div className="secLabel">Extract from a proposal, scope, or report</div><p className="muted" style={{ fontSize: 12.5, margin: "2px 0 8px" }}>Paste the document text. The system pulls out the client, facility, county, PBS ID, tanks, and priced services — nothing is saved until you approve it in the review queue below.</p><textarea rows={8} value={text} onChange={e => setText(e.target.value)} placeholder={"Client: Harbor Point Fueling LLC\nFacility: Harbor Point — Main Yard, Bay Shore, Suffolk County\nPBS ID: 1-234567\nTank 1 — Gasoline (UST, 10,000 gal)\nTank 2 — Diesel (UST, 10,000 gal)\nRequired:\nATG operability test — $450\nRecommended:\nFuel quality testing — $685"} style={{ width: "100%" }} /><button className="btn primary" style={{ marginTop: 8 }} disabled={text.trim().length < 20} onClick={async () => { await api("/api/compliance/extract", { method: "POST", body: { text } }); setText(""); setMsg("Extraction ready — review it in the queue below."); load(); }}>Extract data</button></div>}
-    <div className="card"><div className="secLabel">Review queue</div>
-      {queue.filter(q => q.status === "pending").map(q => (<div key={q.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--ds-line)" }}><div className="rowflex" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 13.5 }}>{q.source_label}</b><span className="rowflex" style={{ gap: 6 }}>{canEdit && <><button className="btn small primary" onClick={async () => { const r = await api(`/api/compliance/extractions/${q.id}/approve`, { method: "POST", body: {} }); setMsg(`Approved — client, facility and ${r.tanks} tank(s) created with their obligations.`); load(); reload(); }}>Approve & create records</button><button className="btn small ghost" onClick={async () => { await api(`/api/compliance/extractions/${q.id}/reject`, { method: "POST", body: {} }); load(); }}>Reject</button></>}</span></div>
-        <div style={{ fontSize: 13, marginTop: 6 }}>{q.extracted.fields?.map((f: any, i: number) => <div key={i} className="rowflex" style={{ gap: 8, padding: "2px 0" }}><span className="muted" style={{ width: 110 }}>{f.field}</span><span style={{ flex: 1 }}>{f.value}</span><span style={{ fontSize: 11.5, fontWeight: 700, color: f.confidence >= 0.85 ? "#0E5C3A" : "#B45309" }}>{Math.round(f.confidence * 100)}%</span></div>)}{q.extracted.services?.length > 0 && <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>{q.extracted.services.map((sv: any) => `${sv.service} — $${sv.price} (${sv.section})`).join(" · ")}</div>}</div>
-      </div>))}
-      {!queue.some(q => q.status === "pending") && <div className="muted" style={{ fontSize: 13 }}>The queue is empty.</div>}
-    </div>
+
+function CmpDocs({ facId, canEdit }: any) {
+  const [docs, setDocs] = useState<any[]>([]);
+  const load = async () => { const r = await api("/api/attachments?entity_type=cmp_facility&entity_id=" + facId); setDocs(Array.isArray(r) ? r : []); };
+  useEffect(() => { load().catch(() => {}); }, [facId]);
+  const up = (f: File) => { const r = new FileReader(); r.onload = async () => { const b64 = String(r.result || "").split(",")[1] || ""; await api("/api/attachments", { method: "POST", body: { entity_type: "cmp_facility", entity_id: facId, name: f.name, mime: f.type || "application/octet-stream", data_base64: b64, category: "report" } }); load(); }; r.readAsDataURL(f); };
+  return (<div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 14, paddingTop: 12 }}><div className="rowflex" style={{ justifyContent: "space-between" }}><div className="secLabel">Documents</div>{canEdit && <label className="btn ghost small" style={{ cursor: "pointer" }}>Upload<input type="file" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) up(f); }} /></label>}</div>
+    {docs.length ? docs.map(d => <div key={d.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0", fontSize: 13 }}><span>{d.name}</span><span className="muted" style={{ fontSize: 12 }}>{cmpD(String(d.created_at).slice(0, 10))}</span></div>) : <div className="muted" style={{ fontSize: 12.5 }}>Registrations, test reports and permits live here.</div>}
   </div>);
 }
 
-function CmpFacilities({ clients, facs, openFac, setOpenFac, reload, setMsg, canEdit }: any) {
-  const [nc, setNc] = useState<any>({}); const [nf, setNf] = useState<any>({});
-  if (openFac) return <CmpFacilityDetail facId={openFac} back={() => { setOpenFac(""); reload(); }} setMsg={setMsg} canEdit={canEdit} />;
-  return (<div>
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(330px,1fr))", gap: 12 }}>
-      {facs.map((f: any) => (<div key={f.id} className="card" style={{ cursor: "pointer" }} onClick={() => setOpenFac(f.id)}><div className="rowflex" style={{ justifyContent: "space-between" }}><b>{f.name}</b><span style={{ fontWeight: 800 }}>{f.compliance_pct}%</span></div><div className="muted" style={{ fontSize: 12.5 }}>{f.client_name} · {f.city || ""} {f.county} · PBS {f.pbs_id || "—"}</div><div className="rowflex" style={{ gap: 12, marginTop: 8, fontSize: 12.5 }}><span style={{ color: "#0E5C3A" }}>{f.counts.compliant} compliant</span>{f.counts.due_soon > 0 && <span style={{ color: "#B45309" }}>{f.counts.due_soon} due soon</span>}{f.counts.overdue > 0 && <span style={{ color: "#B91C1C" }}>{f.counts.overdue} overdue</span>}{f.counts.failed > 0 && <span style={{ color: "#B91C1C", fontWeight: 700 }}>{f.counts.failed} failed</span>}</div></div>))}
-    </div>
-    {canEdit && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(330px,1fr))", gap: 12, marginTop: 12 }}>
-      <div className="card"><div className="secLabel">Add client</div><div className="formgrid"><label className="f">Client name<input value={nc.name || ""} onChange={e => setNc({ ...nc, name: e.target.value })} /></label><label className="f">Contact<input value={nc.contact_name || ""} onChange={e => setNc({ ...nc, contact_name: e.target.value })} /></label></div><button className="btn primary small" style={{ marginTop: 10 }} onClick={async () => { if (!nc.name) return; await api("/api/compliance/clients", { method: "POST", body: nc }); setNc({}); setMsg("Client added."); reload(); }}>Add client</button></div>
-      <div className="card"><div className="secLabel">Add facility</div><div className="formgrid"><label className="f">Client<select value={nf.client_id || ""} onChange={e => setNf({ ...nf, client_id: e.target.value })}><option value="">Select…</option>{clients.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label className="f">Facility name<input value={nf.name || ""} onChange={e => setNf({ ...nf, name: e.target.value })} /></label><label className="f">City<input value={nf.city || ""} onChange={e => setNf({ ...nf, city: e.target.value })} /></label><label className="f">County<select value={nf.county || ""} onChange={e => setNf({ ...nf, county: e.target.value })}><option value="">Select…</option>{CMP_COUNTIES.map(c => <option key={c}>{c}</option>)}</select></label><label className="f">Jurisdictions<input placeholder="NYSDEC PBS, Suffolk County DOH" value={nf.jurisdictions || ""} onChange={e => setNf({ ...nf, jurisdictions: e.target.value })} /></label><label className="f">PBS facility ID<input value={nf.pbs_id || ""} onChange={e => setNf({ ...nf, pbs_id: e.target.value })} /></label></div><button className="btn primary small" style={{ marginTop: 10 }} onClick={async () => { if (!nf.client_id || !nf.name) return; await api("/api/compliance/facilities", { method: "POST", body: nf }); setNf({}); setMsg("Facility added."); reload(); }}>Add facility</button></div>
-    </div>}
-  </div>);
-}
-function CmpFacilityDetail({ facId, back, setMsg, canEdit }: any) {
+function CmpFacilityDetail({ facId, setMsg, canEdit }: any) {
   const [tree, setTree] = useState<any>(null);
-  const [nt, setNt] = useState<any>({ standard_set: true });
-  const [ncomp, setNcomp] = useState<any>({});
-  const [rec, setRec] = useState<any>(null);
-  const [rep, setRep] = useState<any>(null);
-  const load = async () => setTree(await api("/api/compliance/facilities/" + facId));
+  const [related, setRelated] = useState<any>(null);
+  const [rec, setRec] = useState<string | null>(null);
+  const [tf, setTf] = useState<any>({ tank_type: "UST", standard_set: true });
+  const [cf2, setCf2] = useState<any>({ comp_type: "sump" });
+  const load = async () => { setTree(await api("/api/compliance/facilities/" + facId)); setRelated(await api("/api/compliance/facilities/" + facId + "/related").catch(() => null)); };
   useEffect(() => { load().catch(() => {}); }, [facId]);
   if (!tree) return <div className="card">Loading…</div>;
-  const post = async (p: string, body: any, okMsg: string) => { await api(p, { method: "POST", body }); setMsg(okMsg); setRec(null); setRep(null); load(); };
-  return (<div>
-    <button className="btn ghost small" onClick={back}>← All facilities</button>
-    <div className="card" style={{ marginTop: 10 }}><div className="rowflex" style={{ justifyContent: "space-between" }}><div><b style={{ fontSize: 17 }}>{tree.name}</b><div className="muted" style={{ fontSize: 12.5 }}>{tree.client?.name} · {tree.city || ""} {tree.county} County · {tree.jurisdictions || ""} · PBS {tree.pbs_id || "—"}</div></div><span style={{ textAlign: "right" }}><div style={{ fontSize: 24, fontWeight: 800 }}>{tree.compliance_pct}%</div><div className="muted" style={{ fontSize: 12 }}>compliant</div></span></div></div>
-    {tree.tanks.map((t: any) => (<div key={t.id} className="card" style={{ marginTop: 12 }}>
-      <div className="rowflex" style={{ justifyContent: "space-between" }}><b>{t.label}</b><span className="muted" style={{ fontSize: 12.5 }}>{t.tank_type} · {t.capacity_gal ? t.capacity_gal.toLocaleString() + " gal" : ""} · {t.product} · installed {cmpD(t.install_date)}</span></div>
-      {t.components.map((c: any) => (<div key={c.id} style={{ borderTop: "1px solid var(--ds-line)", marginTop: 10, paddingTop: 10 }}>
-        <div className="rowflex" style={{ justifyContent: "space-between" }}><span style={{ fontSize: 13.5 }}><b>{c.label}</b>{c.make_model ? <span className="muted"> · {c.make_model}</span> : null}</span>{canEdit && <button className="btn ghost small" onClick={() => setRep(rep === c.id ? null : c.id)}>Log repair</button>}</div>
-        {c.obligations.map((o: any) => (<div key={o.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0 5px 14px" }}><span style={{ fontSize: 13 }}>{o.name} <span className="muted">· {o.citation} · every {o.cycle_months} mo · last {cmpD(o.last_done)} · next {cmpD(o.next_due)}</span></span><span className="rowflex" style={{ gap: 10 }}><CmpChip status={o.status} />{canEdit && <button className="btn ghost small" onClick={() => setRec(rec === o.id ? null : o.id)}>Record result</button>}</span></div>))}
-        {rec && c.obligations.some((o: any) => o.id === rec) && (() => { const o = c.obligations.find((x: any) => x.id === rec); return (<CmpRecordForm key={rec} title={"Record result — " + o.name} onSave={(body: any) => post("/api/compliance/events", { ...body, component_id: c.id, obligation_id: o.id, event_type: "test" }, "Result recorded.")} />); })()}
-        {rep === c.id && <CmpRecordForm key={"rep" + c.id} repair title={"Log repair — " + c.label} onSave={(body: any) => post("/api/compliance/events", { ...body, component_id: c.id, event_type: "repair", result: "" }, "Repair logged.")} />}
-        {c.events.filter((e: any) => e.event_type === "repair").slice(0, 3).map((e: any) => <div key={e.id} style={{ fontSize: 12.5, padding: "3px 0 3px 14px" }}><span style={{ color: "#0E5C3A", fontWeight: 600 }}>Repair {cmpD(e.event_date)}:</span> <span className="muted">{e.description}</span></div>)}
+  const post = async (p: string, body: any, ok: string) => { await api(p, { method: "POST", body }); setMsg(ok); setRec(null); load(); };
+  const propose = async (o: any) => { const r = await api(`/api/compliance/obligations/${o.id}/propose`, { method: "POST", body: {} }); setMsg(`Proposal #${r.number} drafted for the additional work (${CMP_MONEY(r.total)}) on ${tree.client?.name}'s lead — review and send it from Proposals.`); load(); };
+  const obActions = (o: any) => (<span className="rowflex" style={{ gap: 6, flexShrink: 0 }}>
+    {canEdit && <button className="btn ghost small" onClick={() => setRec(rec === o.id ? null : o.id)}>Record</button>}
+    {canEdit && (o.status === "failed" || o.status === "overdue") && <button className="btn small" onClick={() => propose(o)}>Propose fix</button>}
+    {canEdit && <button className="btn ghost small" title={o.waived ? "Remove waiver" : "Waive (audited)"} onClick={async () => { const reason = o.waived ? "" : (prompt("Waive " + o.name + " — reason (audited):") || ""); if (!o.waived && !reason) return; await api("/api/compliance/obligations/" + o.id, { method: "PATCH", body: { waived: !o.waived, reason } }); setMsg(o.waived ? "Waiver removed." : "Requirement waived."); load(); }}>{o.waived ? "Unwaive" : "Waive"}</button>}
+  </span>);
+  const obLine = (o: any) => (<div key={o.id}><div className="rowflex" style={{ justifyContent: "space-between", gap: 8, padding: "6px 0" }}><span style={{ fontSize: 13 }}>{o.name} <span className="muted">· {o.citation} · every {o.cycle_months} mo · last {cmpD(o.last_done)} · next <b>{cmpD(o.next_due)}</b></span></span><span className="rowflex" style={{ gap: 8 }}><CmpChip status={o.status} />{obActions(o)}</span></div>{rec === o.id && <CmpRecordForm title={"Record — " + o.name} onSave={(body: any) => post("/api/compliance/events", { ...body, obligation_id: o.id, component_id: o.component_id || undefined, event_type: "test" }, "Result recorded — the due date rolled forward.")} />}</div>);
+  return (<div className="card">
+    <div className="rowflex" style={{ justifyContent: "space-between", alignItems: "flex-start" }}><div><b style={{ fontSize: 18 }}>{tree.name}</b><div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{tree.client?.name} · {tree.address} {tree.city} · {tree.county} County · {tree.jurisdictions} · PBS {tree.pbs_id || "—"}</div></div><span style={{ textAlign: "right" }}><div style={{ fontSize: 24, fontWeight: 800 }}>{tree.compliance_pct}%</div><div className="muted" style={{ fontSize: 12 }}>compliant</div></span></div>
+    <div className="rowflex" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}><button className="btn ghost small" onClick={() => window.open("/api/compliance/facilities/" + facId + "/packet")}>Audit packet</button>{canEdit && <button className="btn ghost small" onClick={async () => { const r = await api(`/api/compliance/facilities/${facId}/portal-link`, { method: "POST", body: {} }); prompt("Client portal link (read-only, no pricing):", r.url); }}>Client portal link</button>}</div>
+    {(tree.facility_obligations || []).length > 0 && <div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}><div className="secLabel">Facility filings & renewals</div>{tree.facility_obligations.map(obLine)}</div>}
+    {related && (related.jobs.length > 0 || related.proposals.length > 0) && <div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}><div className="secLabel">Connected work — projects & proposals for this client</div>
+      {related.jobs.map((j: any) => <div key={j.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0", fontSize: 13 }}><span style={{ cursor: "pointer", color: "#0E5C3A", fontWeight: 600 }} onClick={() => (window as any).wpOpenJob?.(j.id)}>{j.project_no} — {j.service_requested}</span><span className="muted">{j.stage}</span></div>)}
+      {related.proposals.map((p: any) => <div key={p.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0", fontSize: 13 }}><span style={{ cursor: "pointer", color: "#0E5C3A", fontWeight: 600 }} onClick={() => (window as any).wpOpenLead?.(p.lead_id)}>Proposal {p.quote_no || "#" + p.number} — {CMP_MONEY(p.total)}</span><span className="muted">{p.status}</span></div>)}
+    </div>}
+    {tree.tanks.map((t: any) => (<div key={t.id} style={{ borderTop: "1px solid var(--ds-line)", marginTop: 14, paddingTop: 10 }}>
+      <div className="rowflex" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 15 }}>{t.label}</b><span className="muted" style={{ fontSize: 12.5 }}>{t.tank_type} · {Number(t.capacity_gal).toLocaleString()} gal · {t.product} · installed {cmpD(t.install_date)}</span></div>
+      {t.components.map((c: any) => (<div key={c.id} style={{ marginTop: 8 }}>
+        <div className="rowflex" style={{ justifyContent: "space-between" }}><span style={{ fontSize: 13.5, fontWeight: 600 }}>{c.label}{c.make_model ? <span className="muted" style={{ fontWeight: 400 }}> · {c.make_model}</span> : ""}</span>{canEdit && <span className="rowflex" style={{ gap: 6 }}><button className="btn ghost small" onClick={() => post("/api/compliance/events", { component_id: c.id, event_type: "repair", event_date: new Date().toISOString().slice(0, 10), description: prompt("Repair performed — describe the work:") || "" }, "Repair logged.")}>Log repair</button></span>}</div>
+        {c.obligations.map(obLine)}
+        {c.events.filter((e: any) => e.event_type === "repair").map((e: any) => <div key={e.id} className="muted" style={{ fontSize: 12.5, padding: "2px 0" }}>Repair {cmpD(e.event_date)} — {e.description}{e.job_id ? <> · <span style={{ color: "#0E5C3A", fontWeight: 600, cursor: "pointer" }} onClick={() => (window as any).wpOpenJob?.(e.job_id)}>open project</span></> : ""}</div>)}
       </div>))}
-      {canEdit && <div className="rowflex" style={{ gap: 8, marginTop: 12, flexWrap: "wrap" }}><select value={ncomp[t.id]?.comp_type || "sump"} onChange={e => setNcomp({ ...ncomp, [t.id]: { ...ncomp[t.id], comp_type: e.target.value } })} style={{ width: 190 }}>{CMP_COMP_TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select><input placeholder="Component label" style={{ width: 200 }} value={ncomp[t.id]?.label || ""} onChange={e => setNcomp({ ...ncomp, [t.id]: { ...ncomp[t.id], label: e.target.value } })} /><button className="btn ghost small" onClick={() => post("/api/compliance/components", { tank_id: t.id, ...(ncomp[t.id] || { comp_type: "sump" }) }, "Component added — its testing obligations were created automatically.")}>Add component</button><button className="btn ghost small" onClick={() => post(`/api/compliance/tanks/${t.id}/standard-set`, {}, "Standard component set added (2 sumps, catch basin, ATG, ALLD, spill bucket, overfill).")}>Add standard set</button></div>}
     </div>))}
-    {canEdit && <div className="card" style={{ marginTop: 12 }}><div className="secLabel">Add tank</div><div className="formgrid"><label className="f">Label<input placeholder="Tank 6 — Diesel" value={nt.label || ""} onChange={e => setNt({ ...nt, label: e.target.value })} /></label><label className="f">Type<select value={nt.tank_type || "UST"} onChange={e => setNt({ ...nt, tank_type: e.target.value })}><option>UST</option><option>AST</option></select></label><label className="f">Capacity (gal)<input type="number" value={nt.capacity_gal || ""} onChange={e => setNt({ ...nt, capacity_gal: e.target.value })} /></label><label className="f">Product<input value={nt.product || ""} onChange={e => setNt({ ...nt, product: e.target.value })} /></label><label className="f">Installed<input type="date" value={nt.install_date || ""} onChange={e => setNt({ ...nt, install_date: e.target.value })} /></label><label className="f">Standard component set<select value={nt.standard_set ? "yes" : "no"} onChange={e => setNt({ ...nt, standard_set: e.target.value === "yes" })}><option value="yes">Yes — 2 sumps, catch basin, ATG, ALLD…</option><option value="no">No — vessel only</option></select></label></div><button className="btn primary small" style={{ marginTop: 10 }} onClick={() => post("/api/compliance/tanks", { ...nt, facility_id: facId }, "Tank added with its obligations.")}>Add tank</button></div>}
+    {canEdit && <div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 14, paddingTop: 10 }}><div className="secLabel">Add tank / component</div>
+      <div className="rowflex" style={{ gap: 6, flexWrap: "wrap", marginTop: 6 }}><input placeholder="Tank label (Tank 6 — …)" style={{ width: 200 }} value={tf.label || ""} onChange={e => setTf({ ...tf, label: e.target.value })} /><select style={{ width: 90 }} value={tf.tank_type} onChange={e => setTf({ ...tf, tank_type: e.target.value })}><option>UST</option><option>AST</option></select><input placeholder="Capacity gal" type="number" style={{ width: 110 }} value={tf.capacity_gal || ""} onChange={e => setTf({ ...tf, capacity_gal: e.target.value })} /><input placeholder="Product" style={{ width: 110 }} value={tf.product || ""} onChange={e => setTf({ ...tf, product: e.target.value })} /><label style={{ display: "inline-flex", gap: 5, alignItems: "center", fontSize: 12.5 }}><input type="checkbox" style={{ width: 15, height: 15 }} checked={!!tf.standard_set} onChange={e => setTf({ ...tf, standard_set: e.target.checked })} />Standard set</label><button className="btn small" onClick={() => tf.label && post("/api/compliance/tanks", { ...tf, facility_id: facId }, "Tank added with its obligations.")}>Add tank</button></div>
+      <div className="rowflex" style={{ gap: 6, flexWrap: "wrap", marginTop: 8 }}><select style={{ width: 200 }} value={cf2.tank_id || ""} onChange={e => setCf2({ ...cf2, tank_id: e.target.value })}><option value="">Tank…</option>{tree.tanks.map((t: any) => <option key={t.id} value={t.id}>{t.label}</option>)}</select><select style={{ width: 150 }} value={cf2.comp_type} onChange={e => setCf2({ ...cf2, comp_type: e.target.value })}>{["sump", "catch_basin", "atg", "alld", "spill_bucket", "overfill", "cathodic", "sensor", "piping", "dispenser", "stp"].map(x => <option key={x} value={x}>{x.replace(/_/g, " ")}</option>)}</select><input placeholder="Label" style={{ width: 170 }} value={cf2.label || ""} onChange={e => setCf2({ ...cf2, label: e.target.value })} /><button className="btn small" onClick={() => cf2.tank_id && post("/api/compliance/components", cf2, "Component added with its obligations.")}>Add component</button>{tree.tanks[0] && <button className="btn ghost small" onClick={() => post(`/api/compliance/tanks/${tree.tanks[0].id}/standard-set`, {}, "Standard component set added to " + tree.tanks[0].label + ".")}>Standard set → first tank</button>}</div>
+    </div>}
+    <CmpDocs facId={facId} canEdit={canEdit} />
   </div>);
 }
-function CmpRecordForm({ title, onSave, repair }: any) {
-  const [f, setF] = useState<any>({ event_date: new Date().toISOString().slice(0, 10), result: "pass", description: "" });
-  return (<div style={{ background: "var(--ds-hover)", borderRadius: 8, padding: 10, margin: "6px 0 6px 14px" }}><div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>{title}</div><div className="rowflex" style={{ gap: 8, flexWrap: "wrap" }}><input type="date" style={{ width: 150 }} value={f.event_date} onChange={e => setF({ ...f, event_date: e.target.value })} />{!repair && <select style={{ width: 110 }} value={f.result} onChange={e => setF({ ...f, result: e.target.value })}><option value="pass">Pass</option><option value="fail">Fail</option><option value="na">N/A</option></select>}<input placeholder={repair ? "What was repaired — describe the work" : "Notes (readings, observations)"} style={{ flex: 1, minWidth: 220 }} value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /><button className="btn primary small" onClick={() => onSave(f)}>Save</button></div></div>);
-}
-function CmpItems({ clients }: any) {
+
+function CmpItems({ goFac }: any) {
+  const [items, setItems] = useState<any[]>([]);
+  const [clients, setClients] = useState<any[]>([]);
   const [f, setF] = useState<any>({});
+  const load = async () => { const q = new URLSearchParams(); for (const k of ["client_id", "county", "jurisdiction", "status", "due_within", "q"]) if (f[k]) q.set(k, f[k]); setItems(await api("/api/compliance/obligations?" + q.toString())); };
+  useEffect(() => { api("/api/compliance/clients").then(setClients).catch(() => {}); }, []);
+  useEffect(() => { load().catch(() => {}); }, [f]);
+  const dl = (t: string) => { window.open("/api/compliance/export?type=" + t); };
+  const sel = (k: string, opts: [string, string][], ph: string) => <select style={{ width: 165 }} value={f[k] || ""} onChange={e => setF({ ...f, [k]: e.target.value })}><option value="">{ph}</option>{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>;
+  return (<div style={{ marginTop: 14 }}>
+    <div className="rowflex" style={{ gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+      <input placeholder="Search client, facility, tank, test…" style={{ width: 240 }} value={f.q || ""} onChange={e => setF({ ...f, q: e.target.value })} />
+      {sel("client_id", clients.map((c: any) => [c.id, c.name]), "All clients")}
+      {sel("county", [["Suffolk", "Suffolk"], ["Nassau", "Nassau"], ["Queens", "Queens"], ["Kings", "Kings (Brooklyn)"], ["Westchester", "Westchester"], ["New York", "New York (Manhattan)"]], "All counties")}
+      {sel("jurisdiction", [["NYSDEC PBS", "NYSDEC PBS"], ["FDNY", "FDNY"], ["County DOH", "County DOH"], ["NYC DEP", "NYC DEP"]], "All jurisdictions")}
+      {sel("status", [["overdue", "Overdue"], ["failed", "Failed"], ["due_soon", "Due soon"], ["compliant", "Compliant"], ["waived", "Waived"]], "All statuses")}
+      {sel("due_within", [["30", "Due in 30 days"], ["60", "Due in 60 days"], ["90", "Due in 90 days"], ["365", "Due in 12 months"]], "Any due date")}
+      <span style={{ flex: 1 }} />
+      <button className="btn ghost small" onClick={() => dl("register")}>Register CSV</button>
+      <button className="btn ghost small" onClick={() => dl("overdue")}>Overdue CSV</button>
+      <button className="btn ghost small" onClick={() => dl("lookahead")}>12-mo lookahead</button>
+    </div>
+    <div className="card" style={{ padding: 0, overflow: "hidden" }}><div style={{ overflowX: "auto" }}><table className="tbl" style={{ width: "100%", fontSize: 13 }}><thead><tr><th style={{ textAlign: "left" }}>Requirement</th><th style={{ textAlign: "left" }}>Client · Facility</th><th style={{ textAlign: "left" }}>Tank · Component</th><th style={{ textAlign: "left" }}>Last done</th><th style={{ textAlign: "left" }}>Next due</th><th style={{ textAlign: "left" }}>Status</th></tr></thead><tbody>
+      {items.map(o => <tr key={o.id} onClick={() => o.facility_id && goFac(o.facility_id)} style={{ cursor: "pointer" }}><td><b>{o.name}</b><div className="muted" style={{ fontSize: 12 }}>{o.citation} · every {o.cycle_months} mo</div></td><td>{o.client_name}<div className="muted" style={{ fontSize: 12 }}>{o.facility_name} · {o.county}</div></td><td>{o.tank_label}<div className="muted" style={{ fontSize: 12 }}>{o.component_label}</div></td><td>{cmpD(o.last_done)}</td><td><b>{cmpD(o.next_due)}</b></td><td><CmpChip status={o.status} /></td></tr>)}
+      {!items.length && <tr><td colSpan={6} className="muted" style={{ padding: 14 }}>No items match these filters.</td></tr>}
+    </tbody></table></div></div>
+    <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>{items.length} requirement{items.length === 1 ? "" : "s"} — click any row to open the facility.</div>
+  </div>);
+}
+
+function CmpProposals({ setMsg, canEdit }: any) {
+  const [list, setList] = useState<any[]>([]);
+  const [facs, setFacs] = useState<any[]>([]);
+  const [gf, setGf] = useState("");
+  const load = async () => { setList(await api("/api/compliance/proposals")); const ov = await api("/api/compliance/overview"); setFacs(ov.facilities); };
+  useEffect(() => { load().catch(() => {}); }, []);
+  const patch = async (id: string, body: any) => { await api("/api/compliance/proposals/" + id, { method: "PATCH", body }); load(); };
+  return (<div style={{ marginTop: 14 }}>
+    {canEdit && <div className="card" style={{ marginBottom: 12 }}><div className="secLabel">Generate a three-year compliance proposal</div><div className="rowflex" style={{ gap: 8, marginTop: 6 }}><select style={{ width: 320 }} value={gf} onChange={e => setGf(e.target.value)}><option value="">Facility…</option>{facs.map((f: any) => <option key={f.id} value={f.id}>{f.client_name} — {f.name}</option>)}</select><button className="btn primary small" disabled={!gf} onClick={async () => { const p = await api("/api/compliance/proposals/generate", { method: "POST", body: { facility_id: gf } }); setMsg(`Proposal generated — required ${CMP_MONEY(p.totals.required)}, three-year total ${CMP_MONEY(p.totals.all)}.`); load(); }}>Generate from live obligations</button></div><p className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>Every required test, inspection and filing for the next 36 months, priced from the price book — required and recommended kept separate.</p></div>}
+    <CmpPropSettings canEdit={canEdit} setMsg={setMsg} />
+    <CmpPriceBook canEdit={canEdit} />
+    {list.map(p => (<div key={p.id} className="card" style={{ marginBottom: 12 }}>
+      <div className="rowflex" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}><div><b style={{ fontSize: 15 }}>{p.title}</b><div className="muted" style={{ fontSize: 12.5 }}>{p.client_name} · {p.facility_name} · {p.county} County · created {cmpD(String(p.created_at).slice(0, 10))}{p.sent_at ? ` · sent ${cmpD(String(p.sent_at).slice(0, 10))}` : ""}</div></div>
+      <div className="rowflex" style={{ gap: 6 }}><button className="btn small ghost" onClick={() => window.open("/api/compliance/proposals/" + p.id + "/document")}>Document</button>{canEdit && p.status === "draft" && <><button className="btn small ghost" onClick={async () => { await api(`/api/compliance/proposals/${p.id}/refresh`, { method: "POST", body: {} }); setMsg("Draft refreshed at current prices and due dates."); load(); }}>Refresh</button><button className="btn small" onClick={async () => { const email = prompt("Send the proposal to (email):", p.client_email || ""); if (email === null) return; const r = await api(`/api/compliance/proposals/${p.id}/send`, { method: "POST", body: { email } }); setMsg(r.queued ? `Proposal sent to ${r.to} — the client link is live.` : "Proposal marked sent."); load(); }}>Send</button></>}{canEdit && p.status === "sent" && <><button className="btn small" onClick={() => patch(p.id, { status: "approved" })}>Mark approved</button><button className="btn small ghost" onClick={() => patch(p.id, { status: "declined" })}>Declined</button></>}<span className="chip">{p.status}</span></div></div>
+      <div className="rowflex" style={{ gap: 22, marginTop: 8, flexWrap: "wrap" }}><span><div className="secLabel">Required</div><b style={{ fontSize: 16 }}>{CMP_MONEY(p.totals.required)}</b></span><span><div className="secLabel">Recommended</div><b style={{ fontSize: 16 }}>{CMP_MONEY(p.totals.recommended)}</b></span><span><div className="secLabel">Year 1</div><b style={{ fontSize: 16 }}>{CMP_MONEY(p.totals.y1)}</b></span><span><div className="secLabel">Year 2</div><b style={{ fontSize: 16 }}>{CMP_MONEY(p.totals.y2)}</b></span><span><div className="secLabel">Year 3</div><b style={{ fontSize: 16 }}>{CMP_MONEY(p.totals.y3)}</b></span><span><div className="secLabel">3-year total</div><b style={{ fontSize: 16 }}>{CMP_MONEY(p.totals.all)}</b></span></div>
+      {(["required", "recommended"] as const).map(sec => p.lines.filter((l: any) => l.section === sec).length > 0 && <div key={sec} style={{ marginTop: 10 }}><div className="secLabel">{sec === "required" ? "Required — regulation-driven" : "Recommended — optional"}</div>{p.lines.filter((l: any) => l.section === sec).map((l: any) => <div key={l.id} className="rowflex" style={{ justifyContent: "space-between", padding: "4px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13 }}><span>{l.service} <span className="muted">· {l.scope} · {l.occurrences}× {CMP_MONEY(l.unit_price)} (Y1 {l.years.y1 || 0} / Y2 {l.years.y2 || 0} / Y3 {l.years.y3 || 0})</span></span><span className="rowflex" style={{ gap: 10 }}><b>{CMP_MONEY(l.line_total)}</b>{canEdit && p.status === "draft" && <button className="btn ghost small" onClick={() => patch(p.id, { remove_line: l.id })}>Remove</button>}</span></div>)}</div>)}
+    </div>))}
+    {!list.length && <div className="card muted" style={{ fontSize: 13 }}>No compliance proposals yet — generate one above.</div>}
+  </div>);
+}
+
+function CmpPropSettings({ canEdit, setMsg }: any) {
+  const [f, setF] = useState<any>(null);
+  useEffect(() => { api("/api/compliance/settings").then(setF).catch(() => {}); }, []);
+  if (!f) return null;
+  return (<div className="card" style={{ marginBottom: 12 }}><div className="secLabel">Proposal template — cover note & terms (printed on every proposal document)</div><label className="f" style={{ marginTop: 6 }}>Cover note<textarea rows={2} value={f.cover_note || ""} onChange={e => setF({ ...f, cover_note: e.target.value })} placeholder="Default cover note is used when blank." /></label><label className="f" style={{ marginTop: 6 }}>Terms<textarea rows={2} value={f.proposal_terms || ""} onChange={e => setF({ ...f, proposal_terms: e.target.value })} placeholder="Default terms are used when blank." /></label>{canEdit && <button className="btn small" style={{ marginTop: 8 }} onClick={async () => { await api("/api/compliance/settings", { method: "PATCH", body: f }); setMsg("Proposal template saved."); }}>Save template</button>}</div>);
+}
+
+function CmpPriceBook({ canEdit }: any) {
   const [rows, setRows] = useState<any[]>([]);
-  const load = async () => { const q = new URLSearchParams(); for (const k of ["client_id", "county", "jurisdiction", "status", "due_within"]) if (f[k]) q.set(k, f[k]); setRows(await api("/api/compliance/obligations?" + q.toString())); };
-  useEffect(() => { load().catch(() => {}); }, [JSON.stringify(f)]);
-  const sel = (k: string, opts: [string, string][], ph: string) => <select value={f[k] || ""} onChange={e => setF({ ...f, [k]: e.target.value })} style={{ width: 170 }}><option value="">{ph}</option>{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>;
-  return (<div className="card"><div className="rowflex" style={{ gap: 8, flexWrap: "wrap", marginBottom: 8 }}>{sel("client_id", clients.map((c: any) => [c.id, c.name]), "All clients")}{sel("county", CMP_COUNTIES.map(c => [c, c] as [string, string]), "All counties")}{sel("jurisdiction", CMP_JUR.map(c => [c, c] as [string, string]), "All jurisdictions")}{sel("status", [["compliant", "Compliant"], ["due_soon", "Due soon"], ["overdue", "Overdue"], ["failed", "Failed — repair open"], ["waived", "Waived"]], "All statuses")}{sel("due_within", [["30", "Due in 30 days"], ["90", "Due in 90 days"], ["365", "Due in 12 months"]], "Any due date")}<span className="muted" style={{ fontSize: 12.5 }}>{rows.length} items</span><span style={{ flex: 1 }} /><button className="btn ghost small" onClick={() => window.open("/api/compliance/export?type=register")}>Export register (CSV)</button><button className="btn ghost small" onClick={() => window.open("/api/compliance/export?type=overdue")}>Overdue report</button><button className="btn ghost small" onClick={() => window.open("/api/compliance/export?type=lookahead")}>90-day lookahead</button></div>
-    {rows.map(o => (<div key={o.id} className="rowflex" style={{ justifyContent: "space-between", padding: "7px 0", borderBottom: "1px solid var(--ds-line)" }}><span style={{ fontSize: 13 }}><b>{o.name}</b> <span className="muted">· {o.client_name} · {o.facility_name} · {o.tank_label} · {o.component_label} · {o.county}</span></span><span className="rowflex" style={{ gap: 10 }}><span className="muted" style={{ fontSize: 12 }}>last {cmpD(o.last_done)} · due {cmpD(o.next_due)}</span><CmpChip status={o.status} /></span></div>))}
-    {!rows.length && <div className="muted" style={{ fontSize: 13 }}>No items match those filters.</div>}
+  const [open, setOpen] = useState(false);
+  const load = async () => setRows(await api("/api/compliance/price-book"));
+  useEffect(() => { load().catch(() => {}); }, []);
+  if (!rows.length) return null;
+  return (<div className="card" style={{ marginBottom: 12 }}><div className="rowflex" style={{ justifyContent: "space-between" }}><div className="secLabel">Price book — proposal pricing</div><button className="btn ghost small" onClick={() => setOpen(!open)}>{open ? "Hide" : "Edit prices"}</button></div>
+    {open && <div style={{ marginTop: 8 }}>{rows.map(r => <div key={r.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13 }}><span>{r.label} <span className="muted">· {r.unit} · {r.kind}</span></span>{canEdit ? <span className="rowflex" style={{ gap: 6 }}>$<input type="number" style={{ width: 90 }} defaultValue={r.unit_price} id={"pb_" + r.id} /><button className="btn ghost small" onClick={async () => { const v = (document.getElementById("pb_" + r.id) as HTMLInputElement).value; await api("/api/compliance/price-book/" + r.id, { method: "PATCH", body: { unit_price: Number(v) } }); load(); }}>Save</button></span> : <b>{CMP_MONEY(r.unit_price)}</b>}</div>)}</div>}
+  </div>);
+}
+
+function CmpChecklists({ setMsg, canEdit }: any) {
+  const [data, setData] = useState<any>({ templates: [], runs: [] });
+  const [facs, setFacs] = useState<any[]>([]);
+  const [run, setRun] = useState<any>(null);
+  const [marks, setMarks] = useState<Record<number, string>>({});
+  const load = async () => { setData(await api("/api/compliance/checklists")); const ov = await api("/api/compliance/overview"); setFacs(ov.facilities); };
+  useEffect(() => { load().catch(() => {}); }, []);
+  const tpl = run ? data.templates.find((t: any) => t.id === run.template_id) : null;
+  return (<div style={{ marginTop: 14 }}>
+    {!run && <div className="card"><div className="secLabel">Start a checklist</div><div style={{ display: "grid", gap: 8, marginTop: 8 }}>{data.templates.map((t: any) => <div key={t.id} className="rowflex" style={{ justifyContent: "space-between", padding: "7px 0", borderBottom: "1px solid var(--ds-line)" }}><span style={{ fontSize: 13.5 }}><b>{t.name}</b> <span className="muted">· {t.category} · {t.items.length} checkpoints · v{t.version}</span></span>{canEdit && <button className="btn small" onClick={() => { setRun({ template_id: t.id, facility_id: facs[0]?.id || "" }); setMarks({}); }}>Start</button>}</div>)}</div></div>}
+    {run && tpl && <div className="card"><div className="rowflex" style={{ justifyContent: "space-between" }}><b>{tpl.name}</b><select style={{ width: 300 }} value={run.facility_id} onChange={e => setRun({ ...run, facility_id: e.target.value })}>{facs.map((f: any) => <option key={f.id} value={f.id}>{f.client_name} — {f.name}</option>)}</select></div>
+      {tpl.items.map((it: string, i: number) => <div key={i} className="rowflex" style={{ justifyContent: "space-between", padding: "7px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13.5 }}><span>{i + 1}. {it}</span><span className="rowflex" style={{ gap: 5 }}>{["pass", "fail", "na"].map(m => <button key={m} className={"chip" + (marks[i] === m ? " on" : "")} onClick={() => setMarks({ ...marks, [i]: m })}>{m === "na" ? "N/A" : m[0].toUpperCase() + m.slice(1)}</button>)}</span></div>)}
+      <div className="rowflex" style={{ gap: 8, marginTop: 12 }}><button className="btn primary small" onClick={async () => { const r = await api("/api/compliance/checklists/run", { method: "POST", body: { template_id: run.template_id, facility_id: run.facility_id, answers: tpl.items.map((_: any, i: number) => marks[i] || "na") } }); setMsg(`Checklist filed — ${r.failed} failed item${r.failed === 1 ? "" : "s"}, and an inspection event was written to the facility record.`); setRun(null); load(); }}>File checklist</button><button className="btn ghost small" onClick={() => setRun(null)}>Cancel</button></div></div>}
+    {canEdit && <CmpNewTemplate setMsg={setMsg} reload={load} />}
+    <div className="card" style={{ marginTop: 12 }}><div className="secLabel">Recent completed checklists</div>{data.runs.length ? data.runs.map((r: any) => <div key={r.id} className="rowflex" style={{ justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--ds-line)", fontSize: 13 }}><span><b>{r.template_name}</b> · {r.facility_name}</span><span className="muted">{cmpD(String(r.created_at).slice(0, 10))} · {r.failed_items ? <span style={{ color: "#B91C1C", fontWeight: 700 }}>{r.failed_items} failed</span> : "all passed"}</span></div>) : <div className="muted" style={{ fontSize: 13 }}>None filed yet.</div>}</div>
+  </div>);
+}
+
+function CmpNewTemplate({ setMsg, reload }: any) {
+  const [f, setF] = useState<any>({});
+  const [open, setOpen] = useState(false);
+  if (!open) return <div style={{ marginTop: 12 }}><button className="btn ghost small" onClick={() => setOpen(true)}>+ New checklist template</button></div>;
+  return (<div className="card" style={{ marginTop: 12 }}><div className="secLabel">New checklist template</div><div className="formgrid"><label className="f">Name<input value={f.name || ""} onChange={e => setF({ ...f, name: e.target.value })} /></label><label className="f">Category<input value={f.category || ""} onChange={e => setF({ ...f, category: e.target.value })} placeholder="Testing / Inspection / Maintenance" /></label></div><label className="f" style={{ marginTop: 8 }}>Checkpoints — one per line<textarea rows={6} value={f.items || ""} onChange={e => setF({ ...f, items: e.target.value })} /></label><div className="rowflex" style={{ gap: 8, marginTop: 8 }}><button className="btn primary small" onClick={async () => { if (!f.name || !f.items) return; await api("/api/compliance/checklists/templates", { method: "POST", body: f }); setMsg("Checklist template added."); setOpen(false); reload(); }}>Save template</button><button className="btn ghost small" onClick={() => setOpen(false)}>Cancel</button></div></div>);
+}
+
+function CmpExtract({ setMsg, canEdit }: any) {
+  const [text, setText] = useState("");
+  const [label, setLabel] = useState("");
+  const [queue, setQueue] = useState<any[]>([]);
+  const [facs, setFacs] = useState<any[]>([]);
+  const [pick, setPick] = useState<Record<string, string>>({});
+  const [scanning, setScanning] = useState(false);
+  const load = async () => { setQueue(await api("/api/compliance/extractions")); const ov = await api("/api/compliance/overview"); setFacs(ov.facilities); };
+  useEffect(() => { load().catch(() => {}); }, []);
+  const fld = (l: string, v: any, c?: number) => v ? <div style={{ fontSize: 13 }}><span className="muted">{l}: </span><b>{String(v)}</b>{c !== undefined && <span className="muted"> · {c}%</span>}</div> : null;
+  const act = async (id: string, a: string, fid?: string) => { try { await api(`/api/compliance/extractions/${id}/${a}`, { method: "POST", body: fid ? { facility_id: fid } : {} }); setMsg(a === "approve" ? "Approved and written to the compliance record." : "Discarded."); } catch (e: any) { setMsg("Could not approve: " + (e.message || "pick a facility first.")); } load(); };
+  return (<div style={{ marginTop: 14 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(340px,1fr))", gap: 12 }}>
+      <div className="card"><div className="secLabel">Scan everything already in Workpile</div><p className="muted" style={{ fontSize: 13 }}>Projects, work orders, their notes and comments, proposals and inspections are scanned for compliance facts — test results, repairs, dates. Every find lands in the review queue below with the exact source text as proof. Nothing is written until you approve it.</p>{canEdit && <button className="btn primary" disabled={scanning} onClick={async () => { setScanning(true); try { const r = await api("/api/compliance/scan", { method: "POST", body: {} }); setMsg(`Scan complete — ${r.found} new compliance fact${r.found === 1 ? "" : "s"} found in your projects, work orders and proposals${r.skipped ? `, ${r.skipped} already queued` : ""}. Review them below.`); load(); } finally { setScanning(false); } }}>{scanning ? "Scanning…" : "Scan workspace data"}</button>}</div>
+      <div className="card"><div className="secLabel">Extract from a pasted document</div><input placeholder="Source label (e.g. Harbor Point proposal 2026)" value={label} onChange={e => setLabel(e.target.value)} style={{ margin: "6px 0" }} /><textarea rows={6} value={text} onChange={e => setText(e.target.value)} placeholder={"Paste a proposal, scope or tracker text — client, facility, tanks and priced services are extracted into the review queue."} style={{ width: "100%" }} />{canEdit && <button className="btn primary" style={{ marginTop: 8 }} disabled={text.trim().length < 20} onClick={async () => { await api("/api/compliance/extract", { method: "POST", body: { text, source_label: label } }); setText(""); setLabel(""); setMsg("Extracted into the review queue."); load(); }}>Extract</button>}</div>
+    </div>
+    <div className="secLabel" style={{ marginTop: 16 }}>Review queue — {queue.filter(x => x.status === "pending").length} waiting</div>
+    {queue.map(ex => { const d = ex.extracted || {}; const isSig = d.kind === "signal"; return (<div key={ex.id} className="card" style={{ marginTop: 10, opacity: ex.status === "pending" ? 1 : 0.65 }}>
+      <div className="rowflex" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 13.5 }}>{ex.source_label}</b><span className="chip">{ex.status}</span></div>
+      {isSig ? (<div style={{ marginTop: 8 }}>
+        <div style={{ fontSize: 13 }}><b>{d.signal}</b>{d.result ? ` — ${d.result}` : ""}{d.event_type === "repair" ? " (repair)" : ""} · {cmpD(d.date)}{d.tank_ref ? ` · ${d.tank_ref}` : ""}{d.client_name ? ` · ${d.client_name}` : ""}</div>
+        <div style={{ background: "var(--ds-hover)", borderLeft: "3px solid #0E5C3A", padding: "8px 10px", borderRadius: "0 8px 8px 0", fontSize: 13, marginTop: 6 }}><span className="muted" style={{ fontSize: 11.5 }}>PROOF — {d.source?.label} ({d.source?.field})</span><div style={{ fontStyle: "italic", marginTop: 2 }}>“{d.snippet}”</div></div>
+        {ex.status === "pending" && canEdit && <div className="rowflex" style={{ gap: 8, marginTop: 8 }}>{!d.facility_id && <select style={{ width: 280 }} value={pick[ex.id] || ""} onChange={e => setPick({ ...pick, [ex.id]: e.target.value })}><option value="">Which facility does this belong to?</option>{facs.map((f: any) => <option key={f.id} value={f.id}>{f.client_name} — {f.name}</option>)}</select>}<button className="btn primary small" onClick={() => act(ex.id, "approve", d.facility_id || pick[ex.id])}>Approve — record it</button><button className="btn ghost small" onClick={() => act(ex.id, "reject")}>Discard</button></div>}
+      </div>) : (<div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 4, marginTop: 8 }}>{fld("Client", d.client_name, d.confidence?.client_name)}{fld("Facility", d.facility_name, d.confidence?.facility_name)}{fld("County", d.county, d.confidence?.county)}{fld("PBS ID", d.pbs_id, d.confidence?.pbs_id)}</div>
+        {(d.tanks || []).map((t: any, i: number) => <div key={i} style={{ fontSize: 13 }}>{t.label} — {t.tank_type}, {Number(t.capacity_gal).toLocaleString()} gal</div>)}
+        {(d.services || []).map((sv: any, i: number) => <div key={i} style={{ fontSize: 13 }}>{sv.name} — {CMP_MONEY(sv.price)} <span className="muted">({sv.section})</span></div>)}
+        {ex.status === "pending" && canEdit && <div className="rowflex" style={{ gap: 8, marginTop: 8 }}><button className="btn primary small" onClick={() => act(ex.id, "approve")}>Approve — create records</button><button className="btn ghost small" onClick={() => act(ex.id, "reject")}>Discard</button></div>}
+      </div>)}
+    </div>); })}
+    {!queue.length && <div className="card muted" style={{ marginTop: 10, fontSize: 13 }}>Queue is empty — run a scan or paste a document.</div>}
   </div>);
 }
 

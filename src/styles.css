@@ -1547,3 +1547,6 @@ label.f input, label.f select, label.f textarea { font-weight: 400; }
 .cx-sheet textarea { min-height: 78px; }
 .cx-sheet-body { padding: 14px 24px 18px; }
 .cx-sheet-head { padding: 13px 24px 0; }
+
+/* v142: compliance two-pane collapses on phones */
+@media (max-width: 900px) { .cmpGrid { grid-template-columns: 1fr !important; } }

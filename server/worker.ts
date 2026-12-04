@@ -7,6 +7,7 @@ import { db, now } from "./db.ts";
 import { outcomePayload } from "./app.ts";
 import { processEventDeliveries } from "./integrations.ts";
 import { processFollowups, processProposalExpiry } from "./followups.ts";
+import { processComplianceAlerts, processComplianceFollowups } from "./compliance.ts";
 import { processGeocodeBackfill } from "./geo.ts";
 import { processCampaigns } from "./outreach.ts";
 import { processRecurrences } from "./lifecycle.ts";
@@ -67,6 +68,6 @@ let lastRetriage = 0;
 function retriageTick() { const t = Date.now(); if (t - lastRetriage < 30 * 60000) return; lastRetriage = t; import("./inbox.ts").then(m => m.retriageSweep()).catch(() => {}); }
 export function startWorker(intervalMs = 15000) {
   if (timer) return;
-  timer = setInterval(() => { processDeliveries().catch(() => {}); processEventDeliveries().catch(() => {}); processFollowups(process.env.BASE_URL || "").catch(() => {}); try { processProposalExpiry(); } catch {} processCampaigns(process.env.BASE_URL || "").catch(() => {}); try { processReplyClassification(); } catch {} try { processRecurrences(); } catch {} processProactive().catch(() => {}); try { processAutomations(); } catch {} import("./agent-learning.ts").then(m => m.processLearning()).catch(() => {}); import("./report-schedules.ts").then(m => m.processReportSchedules()).catch(() => {}); try { processGeocodeBackfill(); } catch {} retriageTick(); chaseMissing().catch(() => {}); chaseMissingReports().catch(() => {}); import("./integrity.ts").then(m => m.processIntegrity()).catch(() => {}); processJobs(JOB_HANDLERS).catch(() => {}); try { relayOutbox(); } catch {} }, intervalMs);
+  timer = setInterval(() => { processDeliveries().catch(() => {}); processEventDeliveries().catch(() => {}); processFollowups(process.env.BASE_URL || "").catch(() => {}); try { processProposalExpiry(); } catch {} try { processComplianceAlerts(); processComplianceFollowups(); } catch {} processCampaigns(process.env.BASE_URL || "").catch(() => {}); try { processReplyClassification(); } catch {} try { processRecurrences(); } catch {} processProactive().catch(() => {}); try { processAutomations(); } catch {} import("./agent-learning.ts").then(m => m.processLearning()).catch(() => {}); import("./report-schedules.ts").then(m => m.processReportSchedules()).catch(() => {}); try { processGeocodeBackfill(); } catch {} retriageTick(); chaseMissing().catch(() => {}); chaseMissingReports().catch(() => {}); import("./integrity.ts").then(m => m.processIntegrity()).catch(() => {}); processJobs(JOB_HANDLERS).catch(() => {}); try { relayOutbox(); } catch {} }, intervalMs);
   timer.unref?.();
 }

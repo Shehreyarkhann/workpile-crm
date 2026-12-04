@@ -111,7 +111,7 @@ export function obligationView(ob: any, todayIso: string): any {
   return { ...ob, status: obligationStatus(ob, todayIso), component_label: comp?.label, comp_type: comp?.comp_type, tank_label: tank?.label, tank_id: tank?.id, facility_name: fac?.name, facility_id: fac?.id, county: fac?.county, client_name: client?.name, client_id: client?.id, last_event: lastEvent || null };
 }
 export function facilityRollup(ws: string, fac: any, todayIso: string): any {
-  const obs = db.prepare("SELECT o.* FROM cmp_obligations o JOIN cmp_components c ON c.id=o.component_id JOIN cmp_tanks t ON t.id=c.tank_id WHERE t.facility_id=? AND o.workspace_id=?").all(fac.id, ws) as any[];
+  const obs = db.prepare("SELECT o.* FROM cmp_obligations o LEFT JOIN cmp_components c ON c.id=o.component_id LEFT JOIN cmp_tanks t ON t.id=c.tank_id WHERE (t.facility_id=? OR o.facility_id=?) AND o.workspace_id=?").all(fac.id, fac.id, ws) as any[];
   const counts: Record<string, number> = { compliant: 0, due_soon: 0, overdue: 0, failed: 0, waived: 0 };
   for (const o of obs) counts[obligationStatus(o, todayIso)]++;
   const total = obs.length;
@@ -122,15 +122,25 @@ export function facilityRollup(ws: string, fac: any, todayIso: string): any {
 export function complianceOverview(ws: string): any {
   const todayIso = new Date().toISOString().slice(0, 10);
   const obs = db.prepare("SELECT * FROM cmp_obligations WHERE workspace_id=?").all(ws) as any[];
-  const views = obs.map(o => obligationView(o, todayIso));
+  const views = obs.map(o => obligationView2(o, todayIso));
   const counts: Record<string, number> = { compliant: 0, due_soon: 0, overdue: 0, failed: 0, waived: 0 };
   for (const v of views) counts[v.status]++;
   const total = views.length;
-  const facilities = (db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? ORDER BY name").all(ws) as any[]).map(f => ({ ...facilityRollup(ws, f, todayIso), client_name: (db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(f.client_id) as any)?.name || "" }));
+  const facilities = (db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? ORDER BY name").all(ws) as any[]).map(f => ({ ...facilityRollup(ws, f, todayIso), client_name: (db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(f.client_id) as any)?.name || "", tanks: (db.prepare("SELECT COUNT(*) c FROM cmp_tanks WHERE facility_id=?").get(f.id) as any).c }));
   const openRepairs = views.filter(v => v.status === "failed").length;
   const recentRepairs = db.prepare("SELECT e.*, c.label component_label, t.label tank_label, f.name facility_name FROM cmp_events e LEFT JOIN cmp_components c ON c.id=e.component_id LEFT JOIN cmp_tanks t ON t.id=e.tank_id LEFT JOIN cmp_facilities f ON f.id=e.facility_id WHERE e.workspace_id=? AND e.event_type='repair' ORDER BY e.event_date DESC LIMIT 10").all(ws) as any[];
   const by = (arr: any[]) => arr.sort((a, b) => String(a.next_due).localeCompare(String(b.next_due)));
+  const propRows = db.prepare("SELECT id, status FROM cmp_proposals WHERE workspace_id=?").all(ws) as any[];
+  const propViews = propRows.map(r => proposalView(ws, r.id)).filter(Boolean);
+  const openProps = propViews.filter((p: any) => ["draft", "sent"].includes(p.status));
+  const countyMap: Record<string, any> = {};
+  for (const f of facilities) { const k = f.county || "—"; countyMap[k] = countyMap[k] || { county: k, facilities: 0, overdue: 0, failed: 0, pct_sum: 0 }; countyMap[k].facilities++; countyMap[k].overdue += f.counts.overdue; countyMap[k].failed += f.counts.failed; countyMap[k].pct_sum += f.compliance_pct; }
+  const counties = Object.values(countyMap).map((c: any) => ({ ...c, compliance_pct: c.facilities ? Math.round(c.pct_sum / c.facilities) : 100 }));
+  const activity = db.prepare("SELECT e.*, c.label component_label, t.label tank_label, f.name facility_name FROM cmp_events e LEFT JOIN cmp_components c ON c.id=e.component_id LEFT JOIN cmp_tanks t ON t.id=e.tank_id LEFT JOIN cmp_facilities f ON f.id=e.facility_id WHERE e.workspace_id=? ORDER BY e.event_date DESC, e.created_at DESC LIMIT 10").all(ws) as any[];
+  const expiries = views.filter(v => v.comp_type === "facility" && v.next_due).sort((a, b) => String(a.next_due).localeCompare(String(b.next_due))).slice(0, 8);
   return {
+    items: views,
+    proposals_open: openProps.length, proposals_value: openProps.reduce((a: number, p: any) => a + (p.totals?.all || 0), 0), counties, activity, expiries,
     counts, total, compliance_pct: total ? Math.round(100 * (counts.compliant + counts.waived) / total) : 100,
     clients: (db.prepare("SELECT COUNT(*) c FROM cmp_clients WHERE workspace_id=?").get(ws) as any).c,
     facilities, open_repairs: openRepairs, recent_repairs: recentRepairs,
@@ -152,7 +162,8 @@ export function facilityTree(ws: string, facId: string): any {
     });
     return { ...t, components: comps };
   });
-  return { ...facilityRollup(ws, fac, todayIso), client, tanks };
+  const facObs = (db.prepare("SELECT * FROM cmp_obligations WHERE facility_id=? ORDER BY next_due").all(facId) as any[]).map(o => obligationView2(o, todayIso));
+  return { ...facilityRollup(ws, fac, todayIso), client, tanks, facility_obligations: facObs };
 }
 // Sample dataset (the scope's Phase 0): 3 clients, 4 facilities, the 5-tank reference facility in mixed states.
 export function seedComplianceDemo(ws: string, userId: string): any {
@@ -184,13 +195,16 @@ export function seedComplianceDemo(ws: string, userId: string): any {
   // A completed repair on Tank 4's ATG sensor line (shows "last repair" data).
   const t4atg = db.prepare("SELECT o.id, o.component_id FROM cmp_obligations o JOIN cmp_components c ON c.id=o.component_id JOIN cmp_tanks t ON t.id=c.tank_id WHERE t.facility_id=? AND t.label='Tank 4 — #2 Oil' AND o.name='ATG operability test'").get(f1.id) as any;
   if (t4atg) { const comp = db.prepare("SELECT * FROM cmp_components WHERE id=?").get(t4atg.component_id) as any; db.prepare("INSERT INTO cmp_events (id,workspace_id,facility_id,tank_id,component_id,obligation_id,event_type,event_date,result,description,created_by,created_at) VALUES (?,?,?,?,?,?, 'repair', '2026-11-18', '', 'Replaced failed interstitial sensor and re-sealed conduit; ATG alarms cleared and verified.', ?, ?)").run(uid("cev"), ws, f1.id, comp.tank_id, comp.id, t4atg.id, userId, now()); }
+  ensureFacilityObligations(ws, f1);
   const c2 = mkClient("Metro Transit Authority Depot", "Marcus Reed");
   const f2: any = mkFac(c2, "Queens Village Depot", "Queens Village", "Queens", "NYSDEC PBS, FDNY", "2-345678");
   createTank(ws, f2.id, { label: "Tank 1 — Diesel", tank_type: "UST", capacity_gal: 15000, product: "Diesel", install_date: "2019-03-01", standard_set: true });
   createTank(ws, f2.id, { label: "Tank 2 — DEF", tank_type: "AST", capacity_gal: 2000, product: "DEF", install_date: "2021-01-15", standard_set: false });
+  ensureFacilityObligations(ws, f2);
   const c3 = mkClient("Westchester Medical Campus", "Elena Brooks");
   const f3: any = mkFac(c3, "Main Campus — Emergency Power", "Valhalla", "Westchester", "NYSDEC PBS, Westchester County DOH", "3-456789");
   createTank(ws, f3.id, { label: "Tank 1 — Generator Diesel", tank_type: "AST", capacity_gal: 8000, product: "Diesel", install_date: "2018-07-01", standard_set: true });
+  ensureFacilityObligations(ws, f3);
   return { seeded: true, clients: 3, facilities: 3 };
 }
 
@@ -272,7 +286,7 @@ export function proposalView(ws: string, pid: string): any {
   const lines = (db.prepare("SELECT * FROM cmp_proposal_lines WHERE proposal_id=? ORDER BY section DESC, sort").all(pid) as any[]).map(l => ({ ...l, years: JSON.parse(l.years || "{}"), line_total: Math.round(l.occurrences * l.unit_price * 100) / 100 }));
   const sum = (sec: string) => lines.filter(l => l.section === sec).reduce((a, l) => a + l.line_total, 0);
   const yr = (k: string, sec: string) => lines.filter(l => l.section === sec).reduce((a, l) => a + (l.years[k] || 0) * l.unit_price, 0);
-  return { ...p, facility_name: fac?.name, county: fac?.county, client_name: client?.name, lines, totals: { required: sum("required"), recommended: sum("recommended"), all: sum("required") + sum("recommended"), y1: yr("y1", "required") + yr("y1", "recommended"), y2: yr("y2", "required") + yr("y2", "recommended"), y3: yr("y3", "required") + yr("y3", "recommended") } };
+  return { ...p, facility_name: fac?.name, county: fac?.county, client_name: client?.name, client_email: client?.email || "", lines, totals: { required: sum("required"), recommended: sum("recommended"), all: sum("required") + sum("recommended"), y1: yr("y1", "required") + yr("y1", "recommended"), y2: yr("y2", "required") + yr("y2", "recommended"), y3: yr("y3", "required") + yr("y3", "recommended") } };
 }
 export const CHECKLIST_SEED: { name: string; category: string; items: string[] }[] = [
   { name: "PBS / UST Compliance Inspection", category: "Compliance", items: ["Registration certificate posted and current", "ATG console operational, no active alarms", "Interstitial monitoring records reviewed (12 months)", "Sumps dry and free of liquid/debris", "Spill buckets intact and empty", "Overfill device present and functional", "Cathodic protection rectifier reading logged", "Dispenser sumps dry, no sheen", "Piping visually sound, no leaks at joints", "Release detection records complete and filed"] },
@@ -310,4 +324,273 @@ export function extractFromText(text: string): any {
   }
   if (services.length) fields.push({ field: "services", value: `${services.length} priced service line(s)`, confidence: 0.75, source: services.slice(0, 3).map(sv => `${sv.service} $${sv.price}`).join("; ") });
   return { client_name: client, facility_name: facility, county, pbs_id: pbs, tanks, services, fields };
+}
+
+// ---------- v139: facility-level obligations, waive, packet, overview extras ----------
+try { db.exec("ALTER TABLE cmp_obligations ADD COLUMN facility_id TEXT"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE cmp_facilities ADD COLUMN portal_token TEXT"); } catch { /* exists */ }
+try { db.exec("CREATE TABLE IF NOT EXISTS cmp_alerts (id TEXT PRIMARY KEY, workspace_id TEXT, obligation_id TEXT, kind TEXT, sent_at TEXT)"); } catch { /* exists */ }
+try { db.exec("CREATE TABLE IF NOT EXISTS cmp_settings (workspace_id TEXT, key TEXT, value TEXT, PRIMARY KEY (workspace_id, key))"); } catch { /* exists */ }
+export function cmpSetting(ws: string, key: string): string { const r = db.prepare("SELECT value FROM cmp_settings WHERE workspace_id=? AND key=?").get(ws, key) as any; return r?.value || ""; }
+export function ensureFacilityObligations(ws: string, fac: any) {
+  const existing = db.prepare("SELECT COUNT(*) c FROM cmp_obligations WHERE facility_id=?").get(fac.id) as any;
+  if (existing.c > 0) return;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const mk = (name: string, months: number, citation: string, dueIn: number) => db.prepare("INSERT INTO cmp_obligations (id,workspace_id,component_id,facility_id,name,cycle_months,citation,last_done,next_due,created_at) VALUES (?,?,NULL,?,?,?,?,?,?,?)").run(uid("cob"), ws, fac.id, name, months, citation, null, addMonths(todayIso, dueIn), now());
+  mk("PBS facility registration renewal", 60, "6 NYCRR 612", 24);
+  if (String(fac.jurisdictions || "").includes("FDNY")) mk("FDNY permit renewal", 12, "FDNY", 9);
+  if (/County DOH/.test(String(fac.jurisdictions || ""))) mk("County tank program filing", 12, "County DOH", 15);
+}
+export function obligationView2(ob: any, todayIso: string): any {
+  if (!ob.component_id && ob.facility_id) {
+    const fac = db.prepare("SELECT * FROM cmp_facilities WHERE id=?").get(ob.facility_id) as any;
+    const client = fac ? db.prepare("SELECT * FROM cmp_clients WHERE id=?").get(fac.client_id) as any : null;
+    return { ...ob, status: obligationStatus(ob, todayIso), component_label: "Facility", comp_type: "facility", tank_label: "—", tank_id: null, facility_name: fac?.name, facility_id: fac?.id, county: fac?.county, client_name: client?.name, client_id: client?.id, last_event: null };
+  }
+  return obligationView(ob, todayIso);
+}
+export function packetHtml(ws: string, facId: string): string | null {
+  const tree = facilityTree(ws, facId);
+  if (!tree) return null;
+  const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const stW: Record<string, string> = { compliant: "Compliant", due_soon: "Due soon", overdue: "OVERDUE", failed: "FAILED — repair open", waived: "Waived" };
+  let body = `<h1>${esc(tree.name)} — Compliance Audit Packet</h1><p>${esc(tree.client?.name || "")} · ${esc(tree.city || "")} ${esc(tree.county || "")} County · ${esc(tree.jurisdictions || "")} · PBS ${esc(tree.pbs_id || "—")}<br>Overall compliance: <b>${tree.compliance_pct}%</b> · Generated ${new Date().toLocaleDateString("en-US")}</p>`;
+  for (const t of tree.tanks) {
+    body += `<h2>${esc(t.label)} — ${esc(t.tank_type)} · ${esc(t.capacity_gal)} gal · ${esc(t.product || "")}</h2>`;
+    for (const c of t.components) {
+      body += `<h3>${esc(c.label)}${c.make_model ? " · " + esc(c.make_model) : ""}</h3><table><tr><th>Requirement</th><th>Citation</th><th>Last done</th><th>Next due</th><th>Status</th></tr>${c.obligations.map((o: any) => `<tr><td>${esc(o.name)}</td><td>${esc(o.citation)}</td><td>${esc(o.last_done || "—")}</td><td>${esc(o.next_due || "—")}</td><td>${stW[o.status] || o.status}</td></tr>`).join("")}</table>`;
+      const reps = c.events.filter((e: any) => e.event_type === "repair");
+      if (reps.length) body += `<p><b>Repairs:</b></p><ul>${reps.map((e: any) => `<li>${esc(e.event_date)} — ${esc(e.description)}</li>`).join("")}</ul>`;
+    }
+  }
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Compliance Audit Packet — ${esc(tree.name)}</title><style>body{font-family:Georgia,serif;max-width:820px;margin:32px auto;padding:0 20px;color:#101613}h1{font-size:24px}h2{font-size:17px;margin-top:26px;border-bottom:2px solid #083B25;padding-bottom:4px}h3{font-size:14px;margin:14px 0 4px}table{width:100%;border-collapse:collapse;font-size:13px}td,th{border:1px solid #ccc;padding:5px 7px;text-align:left}th{background:#f2f5f2}</style></head><body>${body}</body></html>`;
+}
+
+// ---------- v140: proposal document/send/refresh, alerts, followups, import, portal ----------
+try { db.exec("ALTER TABLE cmp_proposals ADD COLUMN portal_token TEXT"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE cmp_proposals ADD COLUMN followup_count INTEGER DEFAULT 0"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE cmp_proposals ADD COLUMN last_followup_at TEXT"); } catch { /* exists */ }
+import { notifyOwners, notify, queueMessage } from "./comms.ts";
+export function proposalDocumentHtml(ws: string, pid: string): string | null {
+  const p = proposalView(ws, pid);
+  if (!p) return null;
+  const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const money = (n: number) => "$" + Math.round(n || 0).toLocaleString();
+  const cover = cmpSetting(ws, "cover_note") || "Thank you for the opportunity to manage your petroleum tank compliance program. This proposal covers every required test, inspection, and filing for the next three years, scheduled and tracked by G.C. Environmental.";
+  const terms = cmpSetting(ws, "proposal_terms") || "Pricing is per occurrence at the rates shown and is valid for 30 days. Required services are driven by the regulations cited; recommended services are optional and may be accepted in whole or in part. Scheduling is coordinated with your site contact at least two weeks ahead of each due date.";
+  const table = (sec: string, title: string) => { const ls = p.lines.filter((l: any) => l.section === sec); if (!ls.length) return ""; return `<h2>${title}</h2><table><tr><th>Service</th><th>Scope</th><th>Occurrences</th><th>Unit</th><th>Total</th></tr>${ls.map((l: any) => `<tr><td>${esc(l.service)}</td><td>${esc(l.scope)}</td><td>${l.occurrences} (Y1 ${l.years.y1 || 0} / Y2 ${l.years.y2 || 0} / Y3 ${l.years.y3 || 0})</td><td>${money(l.unit_price)}</td><td>${money(l.line_total)}</td></tr>`).join("")}<tr><td colspan="4"><b>Section total</b></td><td><b>${money(sec === "required" ? p.totals.required : p.totals.recommended)}</b></td></tr></table>`; };
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(p.title)}</title><style>body{font-family:Georgia,serif;max-width:820px;margin:32px auto;padding:0 20px;color:#101613}h1{font-size:23px;margin-bottom:2px}h2{font-size:16px;margin-top:26px;border-bottom:2px solid #083B25;padding-bottom:4px}table{width:100%;border-collapse:collapse;font-size:13px}td,th{border:1px solid #ccc;padding:5px 7px;text-align:left}th{background:#f2f5f2}.tot{font-size:15px}</style></head><body><div style="border-bottom:3px solid #083B25;padding-bottom:8px"><b style="font-size:19px">G.C. Environmental</b><div>Petroleum Tank Compliance Services · Long Island · NYC · Westchester</div></div><h1>${esc(p.title)}</h1><p>Prepared for <b>${esc(p.client_name || "")}</b> · ${esc(p.facility_name || "")} · ${esc(p.county || "")} County · ${new Date().toLocaleDateString("en-US")}</p><p>${esc(cover)}</p>${table("required", "Required services — regulation-driven")}${table("recommended", "Recommended services — optional")}<h2>Program totals</h2><p class="tot">Year 1: <b>${money(p.totals.y1)}</b> · Year 2: <b>${money(p.totals.y2)}</b> · Year 3: <b>${money(p.totals.y3)}</b><br>Three-year total (required + accepted recommended): <b>${money(p.totals.all)}</b></p><h2>Terms</h2><p>${esc(terms)}</p></body></html>`;
+}
+export function refreshProposal(ws: string, pid: string): any {
+  const p = db.prepare("SELECT * FROM cmp_proposals WHERE id=? AND workspace_id=?").get(pid, ws) as any;
+  if (!p || p.status !== "draft") return null;
+  db.prepare("DELETE FROM cmp_proposal_lines WHERE proposal_id=? AND section='required'").run(pid);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const horizon = addMonths(todayIso, 36);
+  const obs = db.prepare("SELECT o.*, c.label comp_label, t.label tank_label FROM cmp_obligations o JOIN cmp_components c ON c.id=o.component_id JOIN cmp_tanks t ON t.id=c.tank_id WHERE t.facility_id=? AND o.waived=0").all(p.facility_id) as any[];
+  let sort = 0;
+  for (const o of obs) {
+    const years: Record<string, number> = { y1: 0, y2: 0, y3: 0 };
+    let d = o.next_due || todayIso; let guard = 0;
+    while (d <= horizon && guard++ < 60) { const yr = Math.floor((new Date(d + "T12:00:00").getTime() - new Date(todayIso + "T12:00:00").getTime()) / (365.25 * 86400000)); if (yr <= 0) years.y1++; else if (yr === 1) years.y2++; else years.y3++; d = addMonths(d, o.cycle_months); }
+    const occ = years.y1 + years.y2 + years.y3;
+    if (!occ) continue;
+    db.prepare("INSERT INTO cmp_proposal_lines (id,workspace_id,proposal_id,section,service,scope,occurrences,unit_price,years,sort) VALUES (?,?,?,?,?,?,?,?,?,?)").run(uid("cpl"), ws, pid, "required", o.name, `${o.tank_label} · ${o.comp_label}`, occ, priceFor(ws, o.name), JSON.stringify(years), sort++);
+  }
+  return proposalView(ws, pid);
+}
+export function processComplianceAlerts(): { overdue: number; due7: number } {
+  let overdue = 0, due7 = 0;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const wss = db.prepare("SELECT DISTINCT workspace_id FROM cmp_obligations").all() as any[];
+  for (const w of wss) {
+    const obs = db.prepare("SELECT * FROM cmp_obligations WHERE workspace_id=?").all(w.workspace_id) as any[];
+    for (const o of obs) {
+      const v = obligationView2(o, todayIso);
+      const kind = v.status === "overdue" || v.status === "failed" ? "overdue" : (v.next_due && v.next_due <= addMonths(todayIso, 0) ? "" : "");
+      const in7 = v.next_due && !v.waived && v.status === "due_soon" && v.next_due <= new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+      const fire = (k: string, title: string, body: string) => { const seen = db.prepare("SELECT id FROM cmp_alerts WHERE obligation_id=? AND kind=?").get(o.id, k); if (seen) return false; db.prepare("INSERT INTO cmp_alerts (id,workspace_id,obligation_id,kind,sent_at) VALUES (?,?,?,?,?)").run(uid("cal"), w.workspace_id, o.id, k, now()); notifyOwners(w.workspace_id, "compliance_alert", title, body); return true; };
+      if (v.status === "overdue" || v.status === "failed") { if (fire("overdue", `Compliance overdue — ${v.name}`, `${v.client_name} · ${v.facility_name} · ${v.tank_label} · ${v.component_label}: due ${v.next_due}.`)) overdue++; }
+      else if (in7) { if (fire("due7", `Compliance due this week — ${v.name}`, `${v.client_name} · ${v.facility_name} · ${v.tank_label}: due ${v.next_due}.`)) due7++; }
+    }
+  }
+  return { overdue, due7 };
+}
+export function processComplianceFollowups(): number {
+  let n = 0;
+  const rows = db.prepare("SELECT * FROM cmp_proposals WHERE status='sent' AND sent_at IS NOT NULL").all() as any[];
+  for (const p of rows) {
+    const ageDays = Math.floor((Date.now() - new Date(p.sent_at).getTime()) / 86400000);
+    const stage = ageDays >= 30 ? 3 : ageDays >= 14 ? 2 : ageDays >= 7 ? 1 : 0;
+    if (stage > (p.followup_count || 0)) {
+      const v = proposalView(p.workspace_id, p.id);
+      notify(p.workspace_id, [p.created_by], "compliance_followup", `Proposal follow-up — ${p.title}`, `Sent ${ageDays} days ago to ${v?.client_name || "the client"} (${v ? "$" + Math.round(v.totals.all).toLocaleString() : ""}) with no decision yet. Time to follow up.`);
+      db.prepare("UPDATE cmp_proposals SET followup_count=?, last_followup_at=? WHERE id=?").run(stage, now(), p.id);
+      n++;
+    }
+  }
+  return n;
+}
+export function sendComplianceProposal(ws: string, pid: string, baseUrl: string, toEmail?: string): any {
+  const p = db.prepare("SELECT * FROM cmp_proposals WHERE id=? AND workspace_id=?").get(pid, ws) as any;
+  if (!p) return null;
+  let token = p.portal_token;
+  if (!token) { token = uid("cpt") + uid(""); db.prepare("UPDATE cmp_proposals SET portal_token=? WHERE id=?").run(token, pid); }
+  const v = proposalView(ws, pid);
+  const fac = db.prepare("SELECT * FROM cmp_facilities WHERE id=?").get(p.facility_id) as any;
+  const client = fac ? db.prepare("SELECT * FROM cmp_clients WHERE id=?").get(fac.client_id) as any : null;
+  const to = toEmail || client?.email || "";
+  const link = `${baseUrl}/cmp-proposal/${token}`;
+  let queued = false;
+  if (to) { queueMessage(ws, { channel: "email", to, subject: p.title, body: `Hello ${client?.contact_name || ""},\n\nYour three-year petroleum tank compliance proposal for ${fac?.name || ""} is ready to review:\n\n${link}\n\nIt separates the required, regulation-driven services from our recommended items, with pricing by year.\n\n— G.C. Environmental` }); queued = true; }
+  db.prepare("UPDATE cmp_proposals SET status='sent', sent_at=? WHERE id=?").run(now(), pid);
+  return { ok: true, link, queued, to };
+}
+export function parseCmpCsv(text: string): Record<string, string>[] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", inQ = false;
+  for (let i = 0; i < text.length; i++) { const ch = text[i]; if (inQ) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else inQ = false; } else cell += ch; } else if (ch === '"') inQ = true; else if (ch === ",") { row.push(cell); cell = ""; } else if (ch === "\n" || ch === "\r") { if (cell || row.length) { row.push(cell); rows.push(row); row = []; cell = ""; } if (ch === "\r" && text[i + 1] === "\n") i++; } else cell += ch; }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  if (!rows.length) return [];
+  const head = rows[0].map(h => h.trim().toLowerCase().replace(/\s+/g, "_"));
+  return rows.slice(1).filter(r => r.some(c => c.trim())).map(r => { const o: Record<string, string> = {}; head.forEach((h, i) => o[h] = (r[i] || "").trim()); return o; });
+}
+export function importCmpRows(ws: string, rows: Record<string, string>[]): any {
+  const out = { clients: 0, facilities: 0, tanks: 0, errors: [] as string[] };
+  const clientCache = new Map<string, string>(); const facCache = new Map<string, string>();
+  for (const [i, r] of rows.entries()) {
+    try {
+      const cname = r.client || r.client_name || ""; const fname = r.facility || r.facility_name || "";
+      if (!cname || !fname) { out.errors.push(`Row ${i + 2}: client and facility are required`); continue; }
+      let cid = clientCache.get(cname);
+      if (!cid) { const ex = db.prepare("SELECT id FROM cmp_clients WHERE workspace_id=? AND name=?").get(ws, cname) as any; if (ex) cid = ex.id; else { cid = uid("ccl"); db.prepare("INSERT INTO cmp_clients (id,workspace_id,name,status,created_at) VALUES (?,?,?, 'active', ?)").run(cid, ws, cname, now()); out.clients++; } clientCache.set(cname, cid as string); }
+      const fkey = cid + "|" + fname;
+      let fid = facCache.get(fkey);
+      if (!fid) { const ex = db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? AND client_id=? AND name=?").get(ws, cid, fname) as any; if (ex) { fid = ex.id; } else { fid = uid("cfa"); db.prepare("INSERT INTO cmp_facilities (id,workspace_id,client_id,name,address,city,county,jurisdictions,pbs_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)").run(fid, ws, cid, fname, r.address || "", r.city || "", r.county || "", r.jurisdictions || "NYSDEC PBS", r.pbs_id || "", now()); const frow = db.prepare("SELECT * FROM cmp_facilities WHERE id=?").get(fid); ensureFacilityObligations(ws, frow); out.facilities++; } facCache.set(fkey, fid as string); }
+      if (r.tank_label || r.tank) { createTank(ws, fid as string, { label: r.tank_label || r.tank, tank_type: r.tank_type || "UST", capacity_gal: Number(String(r.capacity_gal || r.capacity || "0").replace(/,/g, "")), product: r.product || "", install_date: r.install_date || "", standard_set: true }); out.tanks++; }
+    } catch (e: any) { out.errors.push(`Row ${i + 2}: ${e.message}`); }
+  }
+  return out;
+}
+export function facilityPortalHtml(ws: string, fac: any): string {
+  const tree = facilityTree(ws, fac.id);
+  const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const stW: Record<string, string> = { compliant: "Compliant", due_soon: "Due soon", overdue: "Overdue", failed: "Action needed", waived: "Waived" };
+  let body = `<h1>${esc(tree.name)}</h1><p>${esc(tree.client?.name || "")} · ${esc(tree.county || "")} County<br>Overall compliance: <b>${tree.compliance_pct}%</b></p>`;
+  for (const t of tree.tanks) { body += `<h2>${esc(t.label)} — ${esc(t.tank_type)} · ${esc(t.capacity_gal)} gal · ${esc(t.product || "")}</h2><table><tr><th>Item</th><th>Requirement</th><th>Last done</th><th>Next due</th><th>Status</th></tr>${t.components.map((c: any) => c.obligations.map((o: any) => `<tr><td>${esc(c.label)}</td><td>${esc(o.name)}</td><td>${esc(o.last_done || "—")}</td><td>${esc(o.next_due || "—")}</td><td>${stW[o.status] || o.status}</td></tr>`).join("")).join("")}</table>`; }
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(tree.name)} — Compliance Status</title><style>body{font-family:Georgia,serif;max-width:820px;margin:32px auto;padding:0 20px;color:#101613}h1{font-size:23px}h2{font-size:16px;margin-top:24px;border-bottom:2px solid #083B25;padding-bottom:4px}table{width:100%;border-collapse:collapse;font-size:13px}td,th{border:1px solid #ccc;padding:5px 7px;text-align:left}th{background:#f2f5f2}</style></head><body><div style="border-bottom:3px solid #083B25;padding-bottom:8px"><b style="font-size:18px">G.C. Environmental</b><div>Compliance status portal</div></div>${body}<p style="color:#666;font-size:12px">Questions about any item — contact G.C. Environmental.</p></body></html>`;
+}
+
+// ---------- v141: links, work proposals, workspace scanner with proof ----------
+try { db.exec("ALTER TABLE cmp_events ADD COLUMN job_id TEXT"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE cmp_events ADD COLUMN work_order_id TEXT"); } catch { /* exists */ }
+export function recordCmpEvent(ws: string, input: { facility_id?: string | null; tank_id?: string | null; component_id?: string | null; obligation_id?: string | null; event_type: string; event_date: string; result?: string; description?: string; job_id?: string | null; work_order_id?: string | null }, userId?: string): string {
+  const id = uid("cev");
+  db.prepare("INSERT INTO cmp_events (id,workspace_id,facility_id,tank_id,component_id,obligation_id,event_type,event_date,result,description,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(id, ws, input.facility_id || null, input.tank_id || null, input.component_id || null, input.obligation_id || null, input.event_type, input.event_date, input.result || "", String(input.description || "").slice(0, 2000), userId || null, now());
+  try { db.prepare("UPDATE cmp_events SET job_id=?, work_order_id=? WHERE id=?").run(input.job_id || null, input.work_order_id || null, id); } catch { /* columns exist */ }
+  if (input.obligation_id && (input.result === "pass" || input.result === "na") && ["test", "inspection"].includes(input.event_type)) {
+    const ob = db.prepare("SELECT * FROM cmp_obligations WHERE id=?").get(input.obligation_id) as any;
+    if (ob) db.prepare("UPDATE cmp_obligations SET last_done=?, next_due=? WHERE id=?").run(input.event_date, addMonths(input.event_date, ob.cycle_months), ob.id);
+  }
+  return id;
+}
+export function relatedForFacility(ws: string, facId: string): any {
+  const fac = db.prepare("SELECT * FROM cmp_facilities WHERE id=? AND workspace_id=?").get(facId, ws) as any;
+  if (!fac) return null;
+  const client = db.prepare("SELECT * FROM cmp_clients WHERE id=?").get(fac.client_id) as any;
+  if (!client) return { jobs: [], proposals: [] };
+  const jobs = db.prepare("SELECT j.id, j.project_no, j.stage, j.value, l.service_requested, l.id lead_id FROM jobs j JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE j.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY j.created_at DESC LIMIT 12").all(ws, client.name) as any[];
+  const proposals = db.prepare("SELECT p.id, p.number, p.quote_no, p.total, p.status, p.lead_id FROM proposals p JOIN leads l ON l.id=p.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE p.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY p.created_at DESC LIMIT 12").all(ws, client.name) as any[];
+  return { jobs, proposals };
+}
+export function createWorkProposal(ws: string, userId: string, obligationId: string, opts: { title?: string; price?: number } = {}): any {
+  const v = (() => { const o = db.prepare("SELECT * FROM cmp_obligations WHERE id=? AND workspace_id=?").get(obligationId, ws) as any; return o ? obligationView2(o, new Date().toISOString().slice(0, 10)) : null; })();
+  if (!v) return null;
+  const workTitle = opts.title || `Corrective work — ${v.name} (${v.tank_label} · ${v.component_label})`;
+  const price = Number(opts.price ?? priceFor(ws, v.name)) || 0;
+  // contact + lead for the compliance client
+  let contact = db.prepare("SELECT * FROM contacts WHERE workspace_id=? AND LOWER(name)=LOWER(?)").get(ws, v.client_name || "") as any;
+  if (!contact) { const cid = uid("ct"); db.prepare("INSERT INTO contacts (id,workspace_id,name,is_customer) VALUES (?,?,?,1)").run(cid, ws, v.client_name || "Compliance client"); contact = db.prepare("SELECT * FROM contacts WHERE id=?").get(cid); }
+  const leadId = uid("lead");
+  const lcount = (db.prepare("SELECT COUNT(*) c FROM leads WHERE workspace_id=?").get(ws) as any).c;
+  try { db.prepare("INSERT INTO leads (id,workspace_id,contact_id,service_requested,state,est_value,lead_no,created_at) VALUES (?,?,?,?, 'NEW', ?, ?, ?)").run(leadId, ws, contact.id, workTitle, price, `L${new Date().getFullYear().toString().slice(2)}-${String(lcount + 1).padStart(4, "0")}`, now()); } catch { db.prepare("INSERT INTO leads (id,workspace_id,contact_id,service_requested,state,est_value,created_at) VALUES (?,?,?,?, 'NEW', ?, ?)").run(leadId, ws, contact.id, workTitle, price, now()); }
+  // price book item (proposal lines must come from the price book)
+  let pb = db.prepare("SELECT * FROM price_book_items WHERE workspace_id=? AND LOWER(name)=LOWER(?)").get(ws, workTitle) as any;
+  if (!pb) { const pid = uid("pb"); db.prepare("INSERT INTO price_book_items (id,workspace_id,name,unit,standard_price,floor_price,cost) VALUES (?,?,?, 'job', ?, ?, 0)").run(pid, ws, workTitle, price, price); pb = db.prepare("SELECT * FROM price_book_items WHERE id=?").get(pid); }
+  const items = [{ price_book_item_id: pb.id, name: pb.name, qty: 1, unit_price: price, cost: 0 }];
+  const pnum = (db.prepare("SELECT COALESCE(MAX(number),1000) m FROM proposals WHERE workspace_id=?").get(ws) as any).m + 1;
+  const propId = uid("prop");
+  db.prepare("INSERT INTO proposals (id,workspace_id,lead_id,version,status,line_items,total,margin_band,win_prob_band,created_at,number) VALUES (?,?,?,1,'draft',?,?, 'in_band','standard',?,?)").run(propId, ws, leadId, JSON.stringify(items), price, now(), pnum);
+  const failedNote = v.last_event?.description ? ` Found: ${v.last_event.description}` : "";
+  recordCmpEvent(ws, { facility_id: v.facility_id, tank_id: v.tank_id, component_id: v.component_id, obligation_id: v.id, event_type: "note", event_date: new Date().toISOString().slice(0, 10), description: `Proposal #${pnum} created for additional work: ${workTitle} — $${Math.round(price).toLocaleString()}.${failedNote}` }, userId);
+  return { proposal_id: propId, lead_id: leadId, number: pnum, total: price, title: workTitle };
+}
+const SCAN_KEYS: [RegExp, string, string][] = [
+  [/\batg\b|automatic tank gauge|operability/i, "atg", "ATG operability test"],
+  [/\bsump/i, "sump", "Sump testing"],
+  [/tightness|precision test/i, "tank", "Tank tightness test"],
+  [/alld|line leak/i, "alld", "ALLD annual test"],
+  [/spill bucket/i, "spill_bucket", "Spill bucket test"],
+  [/cathodic/i, "cathodic", "Cathodic protection test"],
+  [/internal inspection/i, "tank", "Tank internal inspection"],
+  [/monitoring review|monthly monitoring/i, "atg", "Monthly monitoring review"],
+  [/overfill/i, "overfill", "Overfill device test"],
+];
+function normDate(raw: string): string | null {
+  let m = raw.match(/(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = raw.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  return null;
+}
+export function scanWorkspace(ws: string, userId: string): { found: number; skipped: number } {
+  const sources: { type: string; id: string; label: string; field: string; text: string; date: string; job_id?: string; client_name?: string }[] = [];
+  const wos = db.prepare("SELECT w.*, j.project_no, c.name client_name FROM work_orders w JOIN jobs j ON j.id=w.job_id JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE w.workspace_id=?").all(ws) as any[];
+  for (const w of wos) for (const f of ["title", "description", "notes"]) if (w[f]) sources.push({ type: "work_order", id: w.id, label: `${w.project_no} · WO: ${w.title}`, field: f, text: String(w[f]), date: String(w.completed_at || w.created_at || "").slice(0, 10), job_id: w.job_id, client_name: w.client_name });
+  const notes = db.prepare("SELECT n.*, j.project_no, c.name client_name FROM notes n LEFT JOIN jobs j ON j.id=n.entity_id LEFT JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE n.workspace_id=?").all(ws) as any[];
+  for (const n of notes) if (n.body) sources.push({ type: "note", id: n.id, label: n.project_no ? `${n.project_no} · note` : `Note (${n.entity_type})`, field: "body", text: String(n.body), date: String(n.created_at || "").slice(0, 10), client_name: n.client_name });
+  const props = db.prepare("SELECT p.*, c.name client_name FROM proposals p JOIN leads l ON l.id=p.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE p.workspace_id=?").all(ws) as any[];
+  for (const p of props) { const txt = (() => { try { return (JSON.parse(p.line_items || "[]") as any[]).map(i => i.name).join("; "); } catch { return ""; } })(); if (txt) sources.push({ type: "proposal", id: p.id, label: `Proposal #${p.number}`, field: "line_items", text: txt, date: String(p.created_at || "").slice(0, 10), client_name: p.client_name }); }
+  let found = 0, skipped = 0;
+  for (const src of sources) {
+    const sentences = src.text.split(/(?<=[.!?])\s+|\n+/).map(x => x.trim()).filter(Boolean);
+    for (const sent of sentences) {
+      for (const [re, compType, label] of SCAN_KEYS) {
+        if (!re.test(sent)) continue;
+        const isRepair = /replac|repair|fixed|install(ed)? new/i.test(sent);
+        const result = /fail/i.test(sent) ? "fail" : /pass|complet|done|ok\b/i.test(sent) ? "pass" : "";
+        const date = normDate(sent) || src.date || new Date().toISOString().slice(0, 10);
+        const tankM = sent.match(/tank\s*#?\s*(\d+)/i);
+        const hash = Buffer.from(src.id + "|" + sent).toString("base64").slice(0, 40);
+        const dup = (db.prepare("SELECT id, extracted FROM cmp_extractions WHERE workspace_id=?").all(ws) as any[]).some(x => { try { return JSON.parse(x.extracted || "{}").hash === hash; } catch { return false; } });
+        if (dup) { skipped++; continue; }
+        let facility_id: string | null = null;
+        if (src.client_name) { const cl = db.prepare("SELECT id FROM cmp_clients WHERE workspace_id=? AND LOWER(name)=LOWER(?)").get(ws, src.client_name) as any; if (cl) { const facs = db.prepare("SELECT id FROM cmp_facilities WHERE client_id=?").all(cl.id) as any[]; if (facs.length === 1) facility_id = facs[0].id; } }
+        const conf = (date ? 30 : 15) + (result ? 25 : 10) + (facility_id ? 30 : 10) + (tankM ? 15 : 5);
+        const data = { kind: "signal", signal: label, comp_type: compType, tank_ref: tankM ? `Tank ${tankM[1]}` : "", event_type: isRepair ? "repair" : "test", result, date, facility_id, client_name: src.client_name || "", hash, source: { type: src.type, id: src.id, label: src.label, field: src.field }, snippet: sent.slice(0, 300) };
+        db.prepare("INSERT INTO cmp_extractions (id,workspace_id,source_label,raw_text,extracted,status,created_by,created_at) VALUES (?,?,?,?,?,'pending',?,?)").run(uid("cex"), ws, `${src.label} — ${src.field}`, src.text.slice(0, 4000), JSON.stringify(data), userId, now());
+        found++;
+      }
+    }
+  }
+  return { found, skipped };
+}
+export function approveSignal(ws: string, userId: string, extractionId: string, facilityId?: string): any {
+  const ex = db.prepare("SELECT * FROM cmp_extractions WHERE id=? AND workspace_id=?").get(extractionId, ws) as any;
+  if (!ex || ex.status !== "pending") return null;
+  const d = JSON.parse(ex.extracted || "{}");
+  const fid = facilityId || d.facility_id;
+  if (!fid) return { error: "facility_required" };
+  const fac = db.prepare("SELECT * FROM cmp_facilities WHERE id=? AND workspace_id=?").get(fid, ws) as any;
+  if (!fac) return { error: "facility_not_found" };
+  let tank: any = null;
+  if (d.tank_ref) tank = (db.prepare("SELECT * FROM cmp_tanks WHERE facility_id=?").all(fid) as any[]).find(t => t.label.toLowerCase().includes(d.tank_ref.toLowerCase()));
+  if (!tank) tank = (db.prepare("SELECT * FROM cmp_tanks WHERE facility_id=? ORDER BY created_at LIMIT 1").get(fid) as any);
+  if (!tank) return { error: "no_tank" };
+  const comps = db.prepare("SELECT * FROM cmp_components WHERE tank_id=?").all(tank.id) as any[];
+  const comp = comps.find(c => c.comp_type === d.comp_type) || comps.find(c => c.comp_type === "tank") || comps[0];
+  if (!comp) return { error: "no_component" };
+  const obs = db.prepare("SELECT * FROM cmp_obligations WHERE component_id=?").all(comp.id) as any[];
+  const ob = obs.find(o => o.name.toLowerCase().includes(String(d.signal || "").split(" ")[0].toLowerCase())) || obs[0];
+  const evId = recordCmpEvent(ws, { facility_id: fid, tank_id: tank.id, component_id: comp.id, obligation_id: ob?.id || null, event_type: d.event_type || "test", event_date: d.date, result: d.result || "", description: `${d.signal} — extracted from ${d.source?.label || "workspace data"}: "${d.snippet}"` }, userId);
+  db.prepare("UPDATE cmp_extractions SET status='approved' WHERE id=?").run(ex.id);
+  return { ok: true, event_id: evId };
 }
