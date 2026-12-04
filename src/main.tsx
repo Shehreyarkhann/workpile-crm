@@ -5154,8 +5154,7 @@ function CopilotChat() {
   useEffect(() => { const el = scrollRef.current; if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 300) el.scrollTop = el.scrollHeight; }, [turns]);
   const SUGGEST = ["Brief me — what needs my attention today?", "Generate the weekly status report as a file", "Generate a business snapshot as a file", "Work my inbox — draft replies and file the rest", "Which invoices are overdue, and draft the chases"];
   return (<div>
-    <h2 className="pt">Copilot</h2>
-    <p className="sub" style={{ marginTop: 0 }}>{prov ? (prov.configured ? <>Connected: <b>{prov.label}</b>{prov.model ? ` · ${prov.model}` : ""} — the same AI as the navbar agent, with the whole business as its context. It remembers this conversation, learns from every finished run, and can hand you real files.</> : <>Deterministic mode — <b>no AI provider connected</b>. Copilot plans with rules until a provider is connected in Settings → AI provider.</>) : "…"}</p>
+    <div className="rowflex" style={{ alignItems: "center", gap: 10, marginBottom: 12 }}><h2 className="pt" style={{ margin: 0 }}>Copilot</h2><span style={{ flex: 1 }} />{prov && <span className="st">{prov.configured ? `Connected · ${prov.label}${prov.model ? " · " + prov.model : ""}` : "Rules mode — no AI provider connected"}</span>}</div>
     <div className="copGrid">
       <div className="copRail">
         <button className="btn" style={{ width: "100%" }} onClick={newChat}>+ New chat</button>
@@ -5166,7 +5165,7 @@ function CopilotChat() {
       </div>
       <div className="copMain">
         <div className="copScroll" ref={scrollRef}>
-          {turns.length === 0 && <div className="copEmpty"><div style={{ fontSize: 34 }}>✦</div><b>What should we get done?</b><p className="muted">Ask in plain words. Copilot plans, uses the tools, pauses for your approval before anything sends, and can generate documents and reports from the live data.</p><div className="rowflex" style={{ flexWrap: "wrap", gap: 6, justifyContent: "center" }}>{SUGGEST.map(s => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}</div></div>}
+          {turns.length === 0 && <div className="copEmpty"><p style={{ margin: 0, fontSize: 11, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--ds-mut, #5B6B62)" }}>Start a run</p><p className="muted" style={{ margin: 0, fontSize: 13 }}>Copilot plans the work, runs the tools, and pauses for your approval before anything sends.</p><div className="copSugg">{SUGGEST.map(s => <button key={s} onClick={() => send(s)}><Ico n="zap" s={15} /><span style={{ flex: 1 }}>{s}</span><span className="arr">→</span></button>)}</div>{!prov?.configured && prov && <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>Running on built-in rules. Connect an AI provider in Settings → AI provider for full understanding.</p>}</div>}
           {turns.map(ex => { const st = COP_STATUS[ex.status] || ["…", "#f1f5f9"]; const pending = (ex.plan || []).filter((s: any) => s.status === "pending"); const sel = selMap[ex.id] || new Set(); return (<div key={ex.id} className="copTurn">
             <div className="copUser"><div>{ex.instruction}</div></div>
             <div className="copAgent">
@@ -5179,7 +5178,6 @@ function CopilotChat() {
           </div>); })}
         </div>
         <div className="copComposer">
-          <div className="rowflex" style={{ flexWrap: "wrap", gap: 6, marginBottom: 8 }}>{SUGGEST.map(s => <button key={s} className="chip" disabled={busy} onClick={() => send(s)}>{s}</button>)}</div>
           <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
             <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="Tell Copilot what to do — e.g. 'Draft a follow-up document for the Johnson job from its record'" rows={2} style={{ flex: 1, resize: "vertical" }} />
             <button className="btn" disabled={busy || !text.trim()} onClick={() => send()}>{busy ? "Working…" : "Send →"}</button>
@@ -5919,7 +5917,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
         <div style={{ position: "relative" }}><button className="btn ghost ds-iconbtn" onClick={() => setBellOpen(o => !o)}><Ico n="bell" />{unread ? <span className="cnt" style={{ background: "#dc2626", color: "#fff", borderRadius: 99, fontSize: 11, padding: "1px 7px", fontWeight: 700, marginLeft: 4 }}>{unread}</span> : null}</button>
         {bellOpen && <div className="bellPanel"><div className="rowflex" style={{ justifyContent: "space-between" }}><b>Notifications</b><button className="btn ghost small" onClick={async () => { await api("/api/notifications/read-all", { method: "POST", body: {} }); setUnread(0); setNotifs(notifs.map(n => ({ ...n, read_at: n.read_at || "now" }))); }}>Mark all read</button></div>
         <button className="btn ghost small" style={{ margin: "6px 0" }} onClick={async () => { const k = await api("/api/push/key").catch(() => null); if (!k?.configured) { alert("Phone push activates when the server has VAPID keys configured — the in-app bell works today."); return; } const perm = await Notification.requestPermission(); if (perm !== "granted") return; const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(k.public_key.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0)) as any }); await api("/api/push/subscribe", { method: "POST", body: { subscription: sub } }); alert("Phone alerts on for this device ✓"); }}>Enable phone alerts</button>
-        <label className="rowflex" style={{ gap: 6, fontSize: 12.5, margin: "2px 0 6px", cursor: "pointer", flexWrap: "nowrap", alignItems: "center" }}><input type="checkbox" checked={popsOn} onChange={e => { setPopsOn(e.target.checked); try { localStorage.setItem("wp_pops", e.target.checked ? "on" : "off"); } catch { } }} /> Pop up important alerts on screen</label>
+        <div className="rowflex" style={{ gap: 7, fontSize: 12.5, margin: "2px 0 6px", alignItems: "center", flexWrap: "nowrap" }}><input type="checkbox" style={{ flex: "none", margin: 0, width: 16, height: 16 }} checked={popsOn} onChange={e => { setPopsOn(e.target.checked); try { localStorage.setItem("wp_pops", e.target.checked ? "on" : "off"); } catch { } }} /><span style={{ cursor: "pointer" }} onClick={() => { const v = !popsOn; setPopsOn(v); try { localStorage.setItem("wp_pops", v ? "on" : "off"); } catch { } }}>Pop up important alerts on screen</span></div>
         {notifs.length === 0 && <p className="muted">Nothing yet \u2014 approvals, signatures, deposits, and new leads land here.</p>}
         {notifs.map(n => <div key={n.id} className="bellItem" style={n.read_at ? {} : { background: "#f0f9f1" }} onClick={() => openNotif(n)}><span className="bellIc"><Ico n={NOTIF_ICON[n.type] || "bell"} s={15} /></span><span style={{ flex: 1, minWidth: 0 }}><b>{n.title}</b><br /><span className="muted">{n.body}</span><br /><span className="muted" style={{ fontSize: 11.5 }}>{timeAgo(n.created_at)} · tap to open →</span></span></div>)}</div>}</div>
         <button className="btn ghost ds-iconbtn" title="Toggle dark mode" onClick={() => setTheme(t => t === "dark" ? "light" : "dark")}><Ico n={theme === "dark" ? "sun" : "moon"} /></button>
@@ -5960,6 +5958,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
       </EB>
       {jobOpen && <EB key={"job" + jobOpen}><JobDetail id={jobOpen} users={users} me={user} priceBook={priceBook} close={() => setJobOpen(null)} refresh={() => setTick(t => t + 1)} openLead={(lid: string) => { setJobOpen(null); setLeadId(lid); }} /></EB>}
       {custOpen && <EB key={"cust" + custOpen}><CustomerDetail id={custOpen} close={() => setCustOpen(null)} openLead={openLead} openJob={(id: string) => setJobOpen(id)} /></EB>}
+      {!agentOpen && <button className="fabCopilot" title="Open Copilot" onClick={() => setAgentOpen(true)}><Ico n="zap" s={24} />{pending > 0 && <span className="fabBadge">{pending}</span>}</button>}
       {agentOpen && <EB><AgentPanel close={() => setAgentOpen(false)} focusId={agentFocus} /></EB>}
       {alertPops.length > 0 && <div className="alertStack">{alertPops.map(n => <AlertPop key={n.id} n={n} onOpen={openNotif} onClose={() => setAlertPops(p => p.filter(x => x.id !== n.id))} />)}</div>}
       {agendaItem && <EB><AgendaDetailModal u={agendaItem} close={() => setAgendaItem(null)} /></EB>}
