@@ -21,23 +21,38 @@ if (!dbPath) {
 console.log("DB:", dbPath);
 const db = new DatabaseSync(dbPath);
 
-// --- Resolve + guard the target workspace ---
-const targets = db.prepare(
-  `SELECT w.id, w.name FROM workspaces w
+// --- Resolve + guard the target workspace(s) ---
+// Distinct workspaces owned by a dana@apexenv.example user. There can be more
+// than one row: a stray public registration under the same email creates a
+// second, empty workspace. The real demo is the Apex-named one with a team and
+// data; empty single-member shells owned by the same email are removed too.
+const candidates = db.prepare(
+  `SELECT w.id, w.name,
+     (SELECT COUNT(*) FROM memberships m2 WHERE m2.workspace_id = w.id) AS members,
+     (SELECT COUNT(*) FROM leads l WHERE l.workspace_id = w.id) AS leads_n,
+     (SELECT COUNT(*) FROM jobs j WHERE j.workspace_id = w.id) AS jobs_n
+   FROM workspaces w
    JOIN memberships m ON m.workspace_id = w.id
    JOIN users u ON u.id = m.user_id
-   WHERE u.email = 'dana@apexenv.example' AND m.role = 'OWNER'`
+   WHERE u.email = 'dana@apexenv.example' AND m.role = 'OWNER'
+   GROUP BY w.id`
 ).all();
-if (targets.length !== 1) { console.error(`ABORT: expected exactly 1 workspace owned by dana@apexenv.example, found ${targets.length}`); process.exit(1); }
-const w = targets[0];
-if (!/Apex Environmental Services/i.test(w.name)) { console.error(`ABORT: workspace name "${w.name}" is not Apex Environmental Services`); process.exit(1); }
+console.log("candidates:", candidates.map(c => `${c.name} (${c.id}) members=${c.members} leads=${c.leads_n} jobs=${c.jobs_n}`).join(" | ") || "none");
+const named = candidates.filter(c => /Apex Environmental Services/i.test(c.name));
+const primary = named.filter(c => c.members > 1 || c.leads_n > 0).sort((a, b) => b.members - a.members)[0];
+if (!primary) { console.error("ABORT: no Apex-named workspace with a team or data found among dana@apexenv.example's workspaces"); process.exit(1); }
+const shells = candidates.filter(c => c.id !== primary.id && c.members <= 1 && c.leads_n === 0 && c.jobs_n === 0);
+const targets = [primary, ...shells];
 const hq = db.prepare(
   `SELECT w.id FROM workspaces w JOIN memberships m ON m.workspace_id = w.id JOIN users u ON u.id = m.user_id
    WHERE u.email = 'shehreyarkhann@outlook.com' AND m.role = 'OWNER'`
 ).all();
-if (hq.some((h) => h.id === w.id)) { console.error("ABORT: target collides with the HQ workspace"); process.exit(1); }
+if (targets.some(t => hq.some((h) => h.id === t.id))) { console.error("ABORT: a target collides with the HQ workspace"); process.exit(1); }
+console.log("targets:", targets.map(t => `${t.name} (${t.id})${t.id === primary.id ? " [primary]" : " [empty shell]"}`).join(" | "));
 
 const count = (sql, ...a) => { try { return db.prepare(sql).get(...a).c; } catch { return "?"; } };
+let removed = 0; // total across targets
+for (const w of targets) {
 console.log(`Target: ${w.name} (${w.id})`);
 console.log("before: leads", count("SELECT COUNT(*) c FROM leads WHERE workspace_id=?", w.id),
   "| jobs", count("SELECT COUNT(*) c FROM jobs WHERE workspace_id=?", w.id),
@@ -46,7 +61,7 @@ console.log("before: leads", count("SELECT COUNT(*) c FROM leads WHERE workspace
 
 // --- Cascade (mirrors server/app.ts admin customer delete) ---
 const memberIds = db.prepare("SELECT user_id FROM memberships WHERE workspace_id=?").all(w.id).map((r) => r.user_id);
-let removed = 0;
+let removedOne = 0;
 db.exec("PRAGMA foreign_keys=OFF");
 try {
   db.exec("BEGIN");
@@ -56,7 +71,7 @@ try {
     const cols = db.prepare(`PRAGMA table_info(${t.name})`).all().map((c) => c.name);
     if (cols.includes("workspace_id")) {
       const r = db.prepare(`DELETE FROM ${t.name} WHERE workspace_id=?`).run(w.id);
-      removed += Number(r.changes || 0);
+      removedOne += Number(r.changes || 0);
     }
   }
   for (const uidX of memberIds) {
@@ -80,6 +95,9 @@ try {
   db.exec("PRAGMA foreign_keys=ON");
 }
 
+console.log(`WIPED ${w.name}: ${removedOne} workspace rows removed.`);
+removed += removedOne;
+}
 const remaining = db.prepare("SELECT id, name FROM workspaces ORDER BY name").all();
-console.log(`WIPED ${w.name}: ${removed} workspace rows removed.`);
+console.log(`TOTAL removed rows: ${removed}`);
 console.log("remaining workspaces:", remaining.map((r) => `${r.name} (${r.id})`).join(" | ") || "none");
