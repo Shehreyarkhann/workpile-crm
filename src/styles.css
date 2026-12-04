@@ -1439,3 +1439,60 @@ aside .cnt { background:#f59e0b; color:#231a00; }
 .wTitle svg { color:var(--ds-pine); }
 .upIc { color:var(--ds-pine); display:inline-flex; }
 .pulseIco { color:var(--ds-pine); display:inline-flex; }
+
+/* ---------- v127 FIELD MODE (phone shell for technicians & PMs) ---------- */
+.fdEnter { display: none; width: 100%; margin-top: 8px; }
+@media (max-width: 900px) { .fdEnter { display: inline-flex; } }
+.fdWrap { max-width: 560px; margin: 0 auto; padding: 12px 14px 96px; }
+.fdHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0 12px; }
+.fdHeadName { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.fdTitle { font-size: 22px; font-weight: 800; letter-spacing: -0.022em; margin: 2px 0 2px; }
+.fdSub { color: var(--ds-mut); font-size: 13.5px; margin: 0 0 12px; }
+.fdH { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ds-mut); margin: 18px 0 8px; }
+.fdCard { display: block; width: 100%; text-align: left; background: var(--ds-card, #fff); border: 1px solid var(--ds-line); border-radius: 12px; padding: 14px; margin-bottom: 10px; font: inherit; color: inherit; }
+.fdRun { display: flex; align-items: center; gap: 10px; border-color: #BFE3CF; background: #F0F9F2; }
+.fdElapsed { font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fdWarn { border-color: #FDE68A; background: #FFFBEB; cursor: pointer; }
+.fdWarn b, .fdGate b { display: block; margin-bottom: 2px; }
+.fdWarn span, .fdGate span { font-size: 13.5px; color: var(--ds-mut); }
+.fdGate { border-color: #FECACA; background: #FEF2F2; }
+.fdStats { display: flex; gap: 8px; margin-bottom: 4px; }
+.fdStat { flex: 1; background: var(--ds-card, #fff); border: 1px solid var(--ds-line); border-radius: 12px; padding: 10px 12px; }
+.fdStat span { display: block; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-faint); }
+.fdStat b { font-size: 19px; font-variant-numeric: tabular-nums; }
+.fdWOCard { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.fdWOMain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.fdWOMain b { font-size: 15px; }
+.fdWOSide { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.fdPill { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 99px; background: #EEF2EE; color: var(--ds-mut); white-space: nowrap; }
+.fdPill.in_progress { background: #E7F6EC; color: var(--ds-pine); }
+.fdPill.completed { background: var(--ds-deep); color: #fff; }
+.fdJobHead { display: flex; flex-direction: column; padding: 2px 2px 6px; }
+.fdJobHead .muted { font-size: 13px; }
+.fdTask { display: flex; align-items: center; gap: 11px; }
+.fdCheck { width: 30px; height: 30px; flex: none; border-radius: 50%; border: 2px solid #C4CFC6; background: #fff; cursor: pointer; }
+.fdRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fdRunIn { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #F0F9F2; border: 1px solid #BFE3CF; border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+.fdBig { min-height: 52px; font-size: 15.5px; font-weight: 700; border-radius: 10px; }
+.fdComplete { margin-top: 10px; background: var(--ds-deep); width: 100%; }
+.fdSeg { display: flex; gap: 6px; margin-top: 10px; }
+.fdSeg button { flex: 1; min-height: 42px; border-radius: 9px; border: 1px solid var(--ds-line); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.fdSeg button.on { background: var(--ds-deep); color: #fff; border-color: var(--ds-deep); }
+.fdChk { display: flex; align-items: center; gap: 11px; padding: 9px 8px; border-bottom: 1px solid var(--ds-line); font-size: 15px; }
+.fdBox { width: 34px; height: 34px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: #85958A; cursor: pointer; }
+.fdBox.on { color: var(--ds-pine); }
+.fdAddRow { display: flex; gap: 8px; padding: 8px 4px 4px; }
+.fdAddRow input { flex: 1; min-width: 0; }
+.fdWrap input, .fdWrap select, .fdWrap textarea { font-size: 16px; }
+.fdPhotos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+.fdPhotos a { position: relative; display: block; border-radius: 10px; overflow: hidden; aspect-ratio: 1; background: #EEF2EE; }
+.fdPhotos img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fdTag { position: absolute; left: 6px; bottom: 6px; background: rgba(8,59,37,.85); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; text-transform: capitalize; }
+.fdUpRow { display: flex; gap: 8px; flex-wrap: wrap; }
+.fdUpRow .btn { flex: 1; min-height: 48px; white-space: nowrap; }
+.fdFile { display: flex; align-items: center; gap: 8px; padding: 8px 0; color: inherit; text-decoration: none; font-size: 14.5px; border-bottom: 1px solid var(--ds-line); }
+.fdLab { display: block; font-size: 12.5px; font-weight: 600; color: var(--ds-mut); margin: 10px 0 4px; }
+.fdLink { display: flex; align-items: center; gap: 11px; cursor: pointer; font-size: 15px; }
+.fdNav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 80; display: flex; background: var(--ds-card, #fff); border-top: 1px solid var(--ds-line); padding-bottom: env(safe-area-inset-bottom); }
+.fdNav button { flex: 1; min-height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: none; border: 0; font: inherit; font-size: 11px; font-weight: 600; color: var(--ds-faint); cursor: pointer; }
+.fdNav button.on { color: var(--ds-deep); }

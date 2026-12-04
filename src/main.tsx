@@ -5252,6 +5252,230 @@ function IntegrityCenter({ openJob, openLead }: any) {
   </div>;
 }
 
+// ---------- Field mode (v127): phone shell for technicians & PMs ----------
+const FD_GATE_MSG: Record<string, string> = {
+  photos_missing: "This work order needs its required photos before it can be completed. Add them under Photos below.",
+  checklist_open: "Some checklist items are still open. Finish them above, then complete.",
+  inspections_open: "Open inspections are blocking completion. Your PM needs to close them first.",
+  blocked_by: "Another work order on this job has to be finished first.",
+  timer_running: "A timer is already running for this work order.",
+  not_running: "That timer is not running anymore.",
+};
+const fdGateText = (e: any) => FD_GATE_MSG[String(e?.message || "")] || "Something blocked that. Check the items on this page and try again.";
+function useNow(stepMs = 30000) { const [n, setN] = useState(Date.now()); useEffect(() => { const t = setInterval(() => setN(Date.now()), stepMs); return () => clearInterval(t); }, [stepMs]); return n; }
+function fdElapsed(startedAt: string, nowMs: number) { const s = Math.max(0, Math.floor((nowMs - new Date(startedAt).getTime()) / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`; }
+const fdStatusWord = (s: string) => ({ planned: "Planned", scheduled: "Scheduled", in_progress: "In progress", completed: "Completed", cancelled: "Cancelled" } as any)[s] || s;
+
+function FieldShell({ user, onExit }: any) {
+  const [tab, setTab] = useState("today");
+  const [woId, setWoId] = useState("");
+  const [home, setHome] = useState<any>(null);
+  const [err, setErr] = useState("");
+  const load = () => { api("/api/field/home").then(setHome).catch((e: any) => setErr(String(e?.message || e))); };
+  useEffect(load, []);
+  const openWO = (id: string) => { setWoId(id); setTab("wo"); };
+  const tabs: [string, string, string][] = [["today", "home", "Today"], ["jobs", "kanban", "Jobs"], ["time", "clock", "Time"], ["report", "file", "Report"], ["more", "sliders", "More"]];
+  return (<div className="fdWrap">
+    <div className="fdHead"><span className="fdHeadName"><Avatar u={user} size={30} /><span><b>{user.name}</b><span className="muted" style={{ display: "block", fontSize: 12 }}>{user.workspace_name || "Field mode"}</span></span></span><button className="btn ghost small" onClick={() => onExit()}>Full app</button></div>
+    {err && <div className="err" style={{ marginBottom: 10 }}>Could not load your day ({err}). Pull to retry by reopening the app.</div>}
+    {!home && !err && <p className="muted" style={{ padding: 12 }}>Loading your day…</p>}
+    {home && tab === "today" && <FieldToday home={home} openWO={openWO} goTab={setTab} reload={load} />}
+    {home && tab === "jobs" && <FieldJobs home={home} openWO={openWO} />}
+    {tab === "wo" && woId && <FieldWO id={woId} back={() => { setTab("jobs"); load(); }} />}
+    {home && tab === "time" && <FieldTime home={home} reload={load} openWO={openWO} />}
+    {home && tab === "report" && <FieldReport home={home} reload={load} />}
+    {tab === "more" && <FieldMore user={user} onExit={onExit} />}
+    <nav className="fdNav">{tabs.map(([k, ic, lab]) => <button key={k} className={(tab === k || (k === "jobs" && tab === "wo")) ? "on" : ""} onClick={() => setTab(k)}><Ico n={ic} s={21} /><span>{lab}</span></button>)}</nav>
+  </div>);
+}
+
+function FieldToday({ home, openWO, goTab, reload }: any) {
+  const nowMs = useNow();
+  const first = String(home.me.name || "").split(" ")[0];
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const runningH = (home.running || []).reduce((a: number, e: any) => a + (nowMs - new Date(e.started_at).getTime()) / 3600000, 0);
+  const doneTask = async (t: any) => { await offlinePost(`/api/tasks/${t.id}/complete`, {}, "Task done"); toast("Task done"); reload(); };
+  return (<div>
+    <h2 className="fdTitle">{greet}, {first}</h2>
+    <p className="fdSub">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p>
+    {(home.running || []).map((e: any) => <div key={e.id} className="fdCard fdRun"><div style={{ flex: 1, minWidth: 0 }}><b>On the clock — {e.wo_no}</b><span className="muted" style={{ display: "block", fontSize: 13 }}>{e.wo_title} · started {new Date(e.started_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div><b className="fdElapsed">{fdElapsed(e.started_at, nowMs)}</b><button className="btn danger" onClick={async () => { await api(`/api/time-entries/${e.id}/stop`, { method: "POST", body: {} }); toast("Timer stopped"); reload(); }}>Stop</button></div>)}
+    {home.report_yesterday_missing && <button className="fdCard fdWarn" onClick={() => goTab("report")}><b>Yesterday's field report is missing</b><span>Tap to file it from the Report tab.</span></button>}
+    <div className="fdStats"><div className="fdStat"><span>Hours today</span><b>{(Number(home.hours_today || 0) + runningH).toFixed(1)}h</b></div><div className="fdStat"><span>Hours this week</span><b>{(Number(home.hours_week || 0) + runningH).toFixed(1)}h</b></div><div className="fdStat"><span>Open work orders</span><b>{(home.work_orders || []).length}</b></div></div>
+    <h3 className="fdH">My work orders</h3>
+    {(home.work_orders || []).length === 0 && <div className="fdCard muted">Nothing assigned to you right now. New work orders from your PM will show up here.</div>}
+    {(home.work_orders || []).map((w: any) => <FieldWOCard key={w.id} w={w} openWO={openWO} />)}
+    {(home.tasks || []).length > 0 && <><h3 className="fdH">My tasks</h3>{home.tasks.map((t: any) => <div key={t.id} className="fdCard fdTask"><button className="fdCheck" aria-label="Mark done" onClick={() => doneTask(t)} /><div style={{ flex: 1, minWidth: 0 }}><b>{t.title}</b><span className="muted" style={{ display: "block", fontSize: 13 }}>{t.contact_name || ""}{t.service_requested ? " · " + t.service_requested : ""}{t.due_at ? " · due " + new Date(t.due_at).toLocaleDateString() : ""}</span></div></div>)}</>}
+  </div>);
+}
+
+function FieldWOCard({ w, openWO }: any) {
+  const chk = w.checklist || { t: 0, d: 0 };
+  return (<button className="fdCard fdWOCard" onClick={() => openWO(w.id)}>
+    <span className="fdWOMain"><b>{w.display_no} — {w.title}</b><span className="muted">{w.job ? `${w.job.customer || ""} · ${w.job.service_requested || ""}` : ""}</span>{w.location ? <span className="muted">{w.location}</span> : null}{w.scheduled_start ? <span className="muted">{new Date(w.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span> : null}</span>
+    <span className="fdWOSide"><span className={`fdPill ${w.status}`}>{fdStatusWord(w.status)}</span>{chk.t > 0 && <span className="muted" style={{ fontSize: 12 }}>{chk.d}/{chk.t} checks</span>}{w.photo_count > 0 && <span className="muted" style={{ fontSize: 12 }}>{w.photo_count} photos</span>}</span>
+  </button>);
+}
+
+function FieldJobs({ home, openWO }: any) {
+  const byJob = new Map<string, any[]>();
+  for (const w of home.work_orders || []) { const k = w.job?.id || "none"; if (!byJob.has(k)) byJob.set(k, []); byJob.get(k)!.push(w); }
+  return (<div>
+    <h2 className="fdTitle">My jobs</h2>
+    <p className="fdSub">Projects you are PM or crew on, with open work orders.</p>
+    {[...byJob.entries()].map(([k, wos]) => { const j = wos[0].job; return (<div key={k} style={{ marginBottom: 14 }}>
+      <div className="fdJobHead"><b>{j ? `${j.project_no || ""} ${j.customer || ""}` : "No project"}</b><span className="muted">{j?.service_requested || ""}</span></div>
+      {wos.map((w: any) => <FieldWOCard key={w.id} w={w} openWO={openWO} />)}
+    </div>); })}
+    {(home.work_orders || []).length === 0 && <div className="fdCard muted">No open work orders assigned to you.</div>}
+  </div>);
+}
+
+function FieldWO({ id, back }: any) {
+  const [d, setD] = useState<any>(null);
+  const [gate, setGate] = useState("");
+  const [done, setDone] = useState(false);
+  const [notes, setNotes] = useState<string | null>(null);
+  const [newChk, setNewChk] = useState("");
+  const [hrs, setHrs] = useState(""); const [hrsNote, setHrsNote] = useState("");
+  const [mat, setMat] = useState({ description: "", qty: "1", unit_cost: "" });
+  const [busy, setBusy] = useState("");
+  const nowMs = useNow();
+  const load = () => { api(`/api/work-orders/${id}`).then((r: any) => { setD(r); }).catch(() => {}); };
+  useEffect(load, [id]);
+  if (!d) return <p className="muted" style={{ padding: 12 }}>Loading work order…</p>;
+  const myRunning = (d.time_entries || []).find((e: any) => e.started_at && !e.ended_at);
+  const patch = async (body: any) => { setBusy("s"); try { await api(`/api/work-orders/${id}`, { method: "PATCH", body }); setGate(""); load(); } catch (e: any) { setGate(fdGateText(e)); } setBusy(""); };
+  const complete = async () => { setBusy("c"); try { await api(`/api/work-orders/${id}`, { method: "PATCH", body: { status: "completed" } }); setDone(true); } catch (e: any) { setGate(fdGateText(e)); } setBusy(""); };
+  const upload = async (f: File, tag?: string) => {
+    setBusy("u");
+    try {
+      const buf = await f.arrayBuffer(); const bytes = new Uint8Array(buf); let bin = "";
+      for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      await api("/api/attachments", { method: "POST", body: { entity_type: "work_order", entity_id: id, name: f.name, mime: f.type || "application/octet-stream", data_base64: btoa(bin), tag: tag || undefined, category: "photo_evidence" } });
+      toast("Uploaded"); load();
+    } catch { toast("Upload failed — check signal and retry"); }
+    setBusy("");
+  };
+  const photos = (d.files || []).filter((f: any) => String(f.mime || "").startsWith("image/"));
+  const otherFiles = (d.files || []).filter((f: any) => !String(f.mime || "").startsWith("image/"));
+  if (done) return (<div className="fdCard" style={{ textAlign: "center", padding: 28 }}><span style={{ color: "var(--ds-pine)", display: "inline-flex" }}><Ico n="checksq" s={34} /></span><h3 style={{ margin: "10px 0 4px" }}>Work order completed</h3><p className="muted">{d.display_no} is done. Your PM can see the photos, notes and time.</p><button className="btn fdBig" style={{ width: "100%" }} onClick={back}>Back to my jobs</button></div>);
+  return (<div>
+    <button className="btn ghost small" onClick={back}>← My jobs</button>
+    <h2 className="fdTitle" style={{ marginTop: 8 }}>{d.display_no}</h2>
+    <p className="fdSub">{d.title}{d.location ? " · " + d.location : ""}</p>
+    {d.description ? <div className="fdCard">{d.description}</div> : null}
+    {gate && <div className="fdCard fdGate"><b>Can't complete yet</b><span>{gate}</span></div>}
+    <div className="fdCard">
+      <div className="fdRow"><span className={`fdPill ${d.status}`}>{fdStatusWord(d.status)}</span>{d.scheduled_start && <span className="muted" style={{ fontSize: 13 }}>{new Date(d.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>}<span className="muted" style={{ fontSize: 13 }}>{d.percent_complete || 0}% done</span></div>
+      {myRunning ? <div className="fdRunIn"><b>Timer running — {fdElapsed(myRunning.started_at, nowMs)}</b><button className="btn danger" onClick={async () => { await api(`/api/time-entries/${myRunning.id}/stop`, { method: "POST", body: {} }); toast("Timer stopped"); load(); }}>Stop timer</button></div>
+        : <button className="btn fdBig" style={{ width: "100%" }} disabled={busy === "s"} onClick={async () => { try { await api(`/api/work-orders/${id}/time/start`, { method: "POST", body: {} }); toast("Timer started"); load(); } catch (e: any) { setGate(fdGateText(e)); } }}>Start timer</button>}
+      {d.status !== "in_progress" && d.status !== "completed" && <button className="btn fdBig" style={{ width: "100%", marginTop: 8 }} disabled={busy === "s"} onClick={() => patch({ status: "in_progress" })}>Start work</button>}
+      {d.status === "in_progress" && <div className="fdSeg">{[0, 25, 50, 75].map(p => <button key={p} className={(d.percent_complete || 0) === p ? "on" : ""} onClick={() => patch({ percent_complete: p })}>{p}%</button>)}<button className={(d.percent_complete || 0) === 100 ? "on" : ""} onClick={() => patch({ percent_complete: 100 })}>100%</button></div>}
+      {d.status !== "completed" && <button className="btn fdBig fdComplete" disabled={busy === "c"} onClick={complete}>Complete work order</button>}
+    </div>
+    <h3 className="fdH">Checklist</h3>
+    <div className="fdCard" style={{ padding: 6 }}>
+      {(d.checklist_items || []).map((c: any) => <div key={c.id} className="fdChk"><button className={`fdBox ${c.done ? "on" : ""}`} aria-label="Toggle checklist item" onClick={async () => { try { await api(`/api/wo-checklist/${c.id}`, { method: "PATCH", body: { done: !c.done } }); } catch { toast("No signal — try again"); } load(); }}>{c.done ? <Ico n="checksq" s={18} /> : <Ico n="square" s={18} />}</button><span style={{ flex: 1, textDecoration: c.done ? "line-through" : "none" }}>{c.label}</span></div>)}
+      {(d.checklist_items || []).length === 0 && <p className="muted" style={{ padding: 8 }}>No checklist items. Add the first one below.</p>}
+      <div className="fdAddRow"><input placeholder="Add checklist item" value={newChk} onChange={e => setNewChk(e.target.value)} /><button className="btn small" onClick={async () => { if (!newChk.trim()) return; await api(`/api/work-orders/${id}/checklist`, { method: "POST", body: { label: newChk.trim() } }); setNewChk(""); load(); }}>Add</button></div>
+    </div>
+    <h3 className="fdH">Photos</h3>
+    <div className="fdCard">
+      {d.photo_gate && d.photo_gate.rule !== "none" && <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>This job requires {d.photo_gate.rule === "both" ? "before AND after" : d.photo_gate.rule} photos to complete.</p>}
+      <div className="fdPhotos">{photos.map((f: any) => <a key={f.id} href={`/api/attachments/${f.id}/download?inline=1`} target="_blank" rel="noreferrer"><img src={`/api/attachments/${f.id}/download?inline=1`} alt={f.name} />{f.tag && <span className="fdTag">{f.tag}</span>}</a>)}{photos.length === 0 && <span className="muted" style={{ fontSize: 13 }}>No photos yet.</span>}</div>
+      <div className="fdUpRow">
+        <label className="btn">Before photo<input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(f, "before"); e.target.value = ""; }} /></label>
+        <label className="btn">After photo<input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(f, "after"); e.target.value = ""; }} /></label>
+        <label className="btn ghost">Any photo<input type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} /></label>
+      </div>
+      {busy === "u" && <p className="muted" style={{ fontSize: 13 }}>Uploading…</p>}
+    </div>
+    <h3 className="fdH">Files</h3>
+    <div className="fdCard">
+      {otherFiles.map((f: any) => <a key={f.id} className="fdFile" href={`/api/attachments/${f.id}/download`} target="_blank" rel="noreferrer"><Ico n="file" s={16} /> {f.name}</a>)}
+      {otherFiles.length === 0 && <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>No files attached.</p>}
+      <label className="btn ghost" style={{ width: "100%" }}>Attach a file<input type="file" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} /></label>
+    </div>
+    <h3 className="fdH">Completion notes</h3>
+    <div className="fdCard">
+      <textarea rows={4} placeholder="What was done, what's left, anything the office should know…" value={notes ?? d.notes ?? ""} onChange={e => setNotes(e.target.value)} />
+      <button className="btn fdBig" style={{ width: "100%", marginTop: 8 }} onClick={async () => { try { await api(`/api/work-orders/${id}`, { method: "PATCH", body: { notes: notes ?? d.notes ?? "" } }); toast("Notes saved"); } catch { toast("No signal — notes not saved"); } load(); }}>Save notes</button>
+    </div>
+    <h3 className="fdH">Time on this job</h3>
+    <div className="fdCard">
+      {(d.time_entries || []).slice(0, 6).map((e: any) => <div key={e.id} className="fdRow" style={{ padding: "5px 0" }}><span>{e.person_name || "Crew"}</span><span className="muted">{e.work_date || ""}</span><b>{e.hours ? e.hours + "h" : e.started_at && !e.ended_at ? "running" : "—"}</b></div>)}
+      {(d.time_entries || []).length === 0 && <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>No time logged yet. Use the timer above, or add hours:</p>}
+      <div className="fdAddRow"><input type="number" inputMode="decimal" placeholder="Hours" style={{ maxWidth: 96 }} value={hrs} onChange={e => setHrs(e.target.value)} /><input placeholder="Note (optional)" value={hrsNote} onChange={e => setHrsNote(e.target.value)} /><button className="btn small" onClick={async () => { if (!(Number(hrs) > 0)) return; await offlinePost(`/api/work-orders/${id}/time`, { hours: Number(hrs), note: hrsNote }, "Time"); setHrs(""); setHrsNote(""); toast("Time logged"); load(); }}>Log</button></div>
+    </div>
+    <h3 className="fdH">Materials</h3>
+    <div className="fdCard">
+      {(d.materials_list || []).map((m: any) => <div key={m.id} className="fdRow" style={{ padding: "5px 0" }}><span>{m.description}</span><span className="muted">×{m.qty}</span><b>{money(m.qty * (m.unit_cost || 0))}</b></div>)}
+      <div className="fdAddRow"><input placeholder="Material used" value={mat.description} onChange={e => setMat({ ...mat, description: e.target.value })} /><input type="number" inputMode="decimal" placeholder="Qty" style={{ maxWidth: 70 }} value={mat.qty} onChange={e => setMat({ ...mat, qty: e.target.value })} /><input type="number" inputMode="decimal" placeholder="$ ea" style={{ maxWidth: 80 }} value={mat.unit_cost} onChange={e => setMat({ ...mat, unit_cost: e.target.value })} /></div>
+      <button className="btn ghost" style={{ width: "100%", marginTop: 8 }} onClick={async () => { if (!mat.description.trim()) return; await api(`/api/work-orders/${id}/materials`, { method: "POST", body: { description: mat.description.trim(), qty: Number(mat.qty) || 1, unit_cost: Number(mat.unit_cost) || 0 } }); setMat({ description: "", qty: "1", unit_cost: "" }); load(); }}>Add material</button>
+    </div>
+  </div>);
+}
+
+function FieldTime({ home, reload, openWO }: any) {
+  const nowMs = useNow();
+  const [woId, setWoId] = useState(""); const [hrs, setHrs] = useState(""); const [note, setNote] = useState("");
+  const runningH = (home.running || []).reduce((a: number, e: any) => a + (nowMs - new Date(e.started_at).getTime()) / 3600000, 0);
+  return (<div>
+    <h2 className="fdTitle">Time</h2>
+    <p className="fdSub">Timers run per work order — start one from the job, or log hours here.</p>
+    <div className="fdStats"><div className="fdStat"><span>Today</span><b>{(Number(home.hours_today || 0) + runningH).toFixed(1)}h</b></div><div className="fdStat"><span>This week</span><b>{(Number(home.hours_week || 0) + runningH).toFixed(1)}h</b></div></div>
+    {(home.running || []).map((e: any) => <div key={e.id} className="fdCard fdRun"><div style={{ flex: 1, minWidth: 0 }}><b>{e.wo_no} — {e.wo_title}</b><span className="muted" style={{ display: "block", fontSize: 13 }}>Tap to open the work order</span></div><b className="fdElapsed">{fdElapsed(e.started_at, nowMs)}</b><button className="btn danger" onClick={async () => { await api(`/api/time-entries/${e.id}/stop`, { method: "POST", body: {} }); toast("Timer stopped"); reload(); }}>Stop</button></div>)}
+    {(home.running || []).length === 0 && <div className="fdCard muted">No timer running. Open a work order and tap Start timer to clock in on it.</div>}
+    <h3 className="fdH">Log hours manually</h3>
+    <div className="fdCard">
+      <label className="fdLab">Work order</label>
+      <select value={woId} onChange={e => setWoId(e.target.value)}><option value="">Choose…</option>{(home.work_orders || []).map((w: any) => <option key={w.id} value={w.id}>{w.display_no} — {w.title}</option>)}</select>
+      <label className="fdLab">Hours</label>
+      <input type="number" inputMode="decimal" placeholder="e.g. 2.5" value={hrs} onChange={e => setHrs(e.target.value)} />
+      <label className="fdLab">Note</label>
+      <input placeholder="What was done (optional)" value={note} onChange={e => setNote(e.target.value)} />
+      <button className="btn fdBig" style={{ width: "100%", marginTop: 10 }} onClick={async () => { if (!woId || !(Number(hrs) > 0)) { toast("Pick a work order and hours"); return; } await offlinePost(`/api/work-orders/${woId}/time`, { hours: Number(hrs), note }, "Time"); setHrs(""); setNote(""); toast("Time logged"); reload(); }}>Log time</button>
+    </div>
+    <p className="muted" style={{ fontSize: 13, padding: "0 2px" }}>Your timesheet is built from these entries — your PM reviews and submits it weekly in the full app.</p>
+  </div>);
+}
+
+function FieldReport({ home, reload }: any) {
+  const r = home.report_today;
+  const [notes, setNotes] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+  if (!r) return (<div><h2 className="fdTitle">Daily report</h2><div className="fdCard muted">No daily field report is expected for your role. Reports are tracked for PMs and lead owners.</div></div>);
+  const submitted = r.status === "submitted" || sent;
+  return (<div>
+    <h2 className="fdTitle">Daily report</h2>
+    <p className="fdSub">{home.today} · {submitted ? "Submitted" : "Not filed yet"}</p>
+    {home.report_yesterday_missing && <div className="fdCard fdWarn" style={{ marginBottom: 10 }}><b>Yesterday's report is still missing</b><span>Your PM can see that. File today's now, and mention yesterday in the notes.</span></div>}
+    <div className="fdCard">
+      <label className="fdLab">What got done today</label>
+      <textarea rows={7} placeholder="Jobs worked, progress, problems, what's next…" value={notes ?? r.notes ?? ""} onChange={e => setNotes(e.target.value)} />
+      <button className="btn fdBig" style={{ width: "100%", marginTop: 10 }} onClick={async () => { await offlinePost(`/api/field-reports/${r.id}/submit`, { notes: notes ?? r.notes ?? "" }, "Field report"); setSent(true); toast("Report submitted"); reload(); }}>{submitted ? "Update report" : "Submit report"}</button>
+      {submitted && <p className="muted" style={{ fontSize: 13, textAlign: "center", marginBottom: 0 }}>Filed. You can update it any time today.</p>}
+    </div>
+  </div>);
+}
+
+function FieldMore({ user, onExit }: any) {
+  const out = async () => { await fetch("/api/auth/logout", { method: "POST" }).catch(() => {}); location.reload(); };
+  const link = (lab: string, ic: string, view?: string) => <button className="fdCard fdLink" onClick={() => onExit(view)}><Ico n={ic} s={19} /><span style={{ flex: 1, textAlign: "left" }}>{lab}</span><span className="muted">›</span></button>;
+  return (<div>
+    <h2 className="fdTitle">More</h2>
+    <div className="fdCard" style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar u={user} size={38} /><div><b>{user.name}</b><span className="muted" style={{ display: "block", fontSize: 13 }}>{user.role} · {user.workspace_name || ""}</span></div></div>
+    {link("Full app (desktop view)", "monitor")}
+    {link("Work Queue", "layers", "queue")}
+    {link("Schedule", "calendar", "planner")}
+    {link("Inbox", "chat", "inbox")}
+    {link("Projects", "kanban", "projects")}
+    <button className="fdCard fdLink" onClick={out}><Ico n="x" s={19} /><span style={{ flex: 1, textAlign: "left" }}>Sign out</span></button>
+  </div>);
+}
+
+
 function App() {
   useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key !== "Escape") return; const wraps = document.querySelectorAll(".modalWrap"); const last = wraps[wraps.length - 1] as HTMLElement | undefined; if (!last) return; const btns = Array.from(last.querySelectorAll("button")); const closer = btns.find(b => (b.textContent || "").includes("✕")); if (closer) (closer as HTMLButtonElement).click(); }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
   const [user, setUser] = useState<any>(null); const [login, setLogin] = useState({ email: "", password: "" }); const [err, setErr] = useState("");
@@ -5263,6 +5487,7 @@ const [users, setUsers] = useState<any[]>([]); const [priceBook, setPriceBook] =
 const [sb, setSb] = useState(() => localStorage.getItem("wp_sb") || "open"); const [mOpen, setMOpen] = useState(false); const [openMenu, setOpenMenu] = useState(""); const [menuPos, setMenuPos] = useState({ left: 0, top: 0 });
   const [notifs, setNotifs] = useState<any[]>([]); const [unread, setUnread] = useState(0); const [bellOpen, setBellOpen] = useState(false); const [verifyMsg, setVerifyMsg] = useState("");
   const [profOpen, setProfOpen] = useState(false);
+  const [fieldOn, setFieldOn] = useState<boolean>(() => { try { const v = localStorage.getItem("wp_field"); if (v !== null) return v === "1"; return window.innerWidth <= 820; } catch { return false; } });
   const [navOpen, setNavOpen] = useState<any>(() => { try { return JSON.parse(localStorage.getItem("wp_nav_groups") || "{}"); } catch { return {}; } });
   const toggleGroup = (g: string) => { const n = { ...navOpen, [g]: navOpen[g] === false ? true : false }; setNavOpen(n); try { localStorage.setItem("wp_nav_groups", JSON.stringify(n)); } catch {} };
 const [pending, setPending] = useState(0); const [creating, setCreating] = useState(false); const [leadId, setLeadId] = useState<string | null>(null); const [tick, setTick] = useState(0);
@@ -5301,6 +5526,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
   useEffect(() => { if (!openMenu) return; const close = () => setOpenMenu(""); const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); }; window.addEventListener("scroll", close, true); window.addEventListener("resize", close); window.addEventListener("keydown", key); return () => { window.removeEventListener("scroll", close, true); window.removeEventListener("resize", close); window.removeEventListener("keydown", key); }; }, [openMenu ]);
   const go = (n: Nav) => setNav(n);
   if (!user) return <Landing onAuth={(u: any) => { setUser(u); }} />;
+  if (fieldOn && !user.workspace_suspended) return <FieldShell user={user} onExit={(v?: string) => { setFieldOn(false); try { localStorage.setItem("wp_field", "0"); } catch { } if (v) setNav({ view: v }); }} />;
   const APPS: Record<string, string[]> = { sales: ["queue", "myday", "dashboard", "pulse", "leads", "proposals", "projects", "customers", "campaigns", "planner", "library", "reports", "approvals", "ai", "inbox"], ops: ["queue", "projects", "ops", "integrity", "planner", "leads", "proposals", "inbox", "library", "handoffs", "imports", "demand"], marketing: ["dashboard", "campaigns", "leads", "customers", "proposals", "imports", "demand", "reports", "library"] };
   const VIEW_MODULE: Record<string, string> = { copilot: "automations", dashboard: "home", home: "home", queue: "queue", myday: "myday", inbox: "inbox", tasks: "tasks", calendar: "schedule", leads: "leads", customers: "customers", people: "customers", proposals: "proposals", approvals: "approvals", jobs: "jobs", projects: "jobs", schedule: "schedule", ops: "ops", integrity: "ops", campaigns: "campaigns", opportunities: "opportunities", demand: "demand", pulse: "pulse", handoffs: "handoffs", library: "library", notes: "library", files: "library", imports: "import", import: "import", reports: "reports", ai: "automations", automations: "automations", settings: "settings" };
   const modLvl = (v: string) => { const mods = user?.permissions?.modules || {}; if (v === "planner") { const t = mods.tasks ?? "edit", s = mods.schedule ?? "edit"; return (t === "none" && s === "none") ? "none" : (t === "edit" || s === "edit") ? "edit" : "view"; } const mod = VIEW_MODULE[v]; if (!mod) return "edit"; return (mods[mod] ?? "edit") as string; };
@@ -5338,6 +5564,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
       <select className="wsSwitch" value={user.workspace_id} onChange={async e => { if (e.target.value === "__new") { const name = prompt("New business / workspace name"); if (name) { await api("/api/workspaces", { method: "POST", body: { name } }); location.reload(); } return; } await api("/api/workspaces/switch", { method: "POST", body: { workspace_id: e.target.value } }); location.reload(); }}>
         {workspaces.map((w: any) => <option key={w.workspace_id} value={w.workspace_id}>{w.name} ({w.role})</option>)}
         <option value="__new">+ New workspace…</option></select>
+      <button className="btn ghost small fdEnter" onClick={() => { setFieldOn(true); try { localStorage.setItem("wp_field", "1"); } catch { } }}>Field mode</button>
       {sb !== "rail" && favs.length > 0 && <div style={{ padding: "4px 2px" }}><div className="muted" style={{ fontSize: 11, letterSpacing: 0.4 }}>⭐ FAVORITES</div>{favs.slice(0, 6).map(f => <button key={f.id} className="favItem" style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: 0, padding: "4px 6px", cursor: "pointer", fontSize: 13 }} onClick={() => { if (f.entity_type === "lead") openLead(f.entity_id); else if (f.entity_type === "job") setJobOpen(f.entity_id); else if (f.entity_type === "account") setCustOpen(f.entity_id); }}>{f.label}</button>)}</div>}
       <NavGroup id="work" label="WORK">
         <NavB v="dashboard" short={<Ico n="home" />}>Home</NavB><NavB v="queue" short={<Ico n="layers" />}>Work Queue</NavB><NavB v="myday" short={<Ico n="sun" />}>My Day</NavB><NavB v="inbox" short={<Ico n="chat" />}>Inbox</NavB><NavB v="planner" short={<Ico n="checksq" />} onGo={() => { go({ view: "planner" }); (window as any).wpGoTab?.("planner", "tasks"); }}>Tasks</NavB>

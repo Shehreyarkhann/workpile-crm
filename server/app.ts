@@ -4,7 +4,7 @@ import { createHash, randomBytes, createHmac, timingSafeEqual } from "node:crypt
 import { db, uid, now, hashPassword, verifyPassword, apiKeyHash, logEvent, audit, withTx } from "./db.ts";
 import { triageLead, packetCheck, demandGap, demandPool, injectionScan } from "./agents.ts";
 import { assignLeadNo, assignQuoteNo, assignProjectNo, bumpProjectIteration, ensureNumbers } from "./numbering.ts";
-import { WO_STATUSES, createWorkOrder, listWorkOrders, decorateWO, ensureDefaultWorkOrder, rateForClass, dependencyBlock, openChecklistCount, ensureWOTemplates, photoGateForWO } from "./work-orders.ts";
+import { WO_STATUSES, createWorkOrder, listWorkOrders, decorateWO, woDisplayNo, ensureDefaultWorkOrder, rateForClass, dependencyBlock, openChecklistCount, ensureWOTemplates, photoGateForWO } from "./work-orders.ts";
 import { buildWorkspaceExport } from "./export.ts";
 import { portalAccountByToken, buildPortalData, renderPortalHtml } from "./portal.ts";
 import { REPORT_KINDS, parseRecipients, sendScheduledReport } from "./report-schedules.ts";
@@ -2783,7 +2783,7 @@ app.post("/api/public/backlog-audit", (req: any, res) => { const rows = Array.is
 app.get("/audit", (_req: any, res) => { res.setHeader("Content-Type", "text/html"); res.send(AUDIT_PAGE); });
 app.get("/api/admin/activation", requireAuth, requirePlatformAdmin, (_req: any, res) => { const wss = db.prepare("SELECT id, name, plan, created_at FROM workspaces ORDER BY created_at").all() as any[]; const M = ["has_leads", "has_proposals", "has_decided_approval", "has_jobs", "has_won", "has_team"]; const rows = wss.map(w => { const c = (sql: string) => (db.prepare(sql).get(w.id) as any)?.c || 0; return { workspace: w.name, plan: w.plan, has_leads: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=?") > 0, has_proposals: c("SELECT COUNT(*) c FROM proposals WHERE workspace_id=?") > 0, has_decided_approval: c("SELECT COUNT(*) c FROM approvals WHERE workspace_id=? AND decision IS NOT NULL") > 0, has_jobs: c("SELECT COUNT(*) c FROM jobs WHERE workspace_id=?") > 0, has_won: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=? AND state='WON'") > 0, has_team: c("SELECT COUNT(*) c FROM users WHERE workspace_id=?") > 1 }; }); const summary: any = {}; for (const m of M) summary[m] = rows.length ? Math.round(1000 * rows.filter(r => (r as any)[m]).length / rows.length) / 10 : 0; res.json({ workspaces: rows, milestone_pct: summary }); });
 app.get("/api/metrics/periods", requireAuth, (req: any, res) => { const ws = req.user.workspace_id; const dow = (new Date().getUTCDay() + 6) % 7; const monday = new Date(Date.now() - dow * 86400000); monday.setUTCHours(0, 0, 0, 0); const thisStart = monday.toISOString(); const lastStart = new Date(monday.getTime() - 7 * 86400000).toISOString(); const win = (a: string, b: string | null) => { const c = (sql: string, ...p: any[]) => (db.prepare(sql).get(...p) as any)?.v || 0; const cond = (col: string) => b ? `${col}>=? AND ${col}<?` : `${col}>=?`; const args = b ? [ws, a, b] : [ws, a]; return { leads_created: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND ${cond("created_at")}`, ...args), proposals_sent: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND ${cond("sent_at")}`, ...args), proposals_live: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='live' AND ${cond("sent_at")}`, ...args), proposals_test_mode: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='test' AND ${cond("sent_at")}`, ...args), won: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND state='WON' AND ${cond("updated_at")}`, ...args), jobs_created: c(`SELECT COUNT(*) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args), signed_value: c(`SELECT COALESCE(SUM(value),0) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args) }; }; res.json({ this_week: win(thisStart, null), last_week: win(lastStart, thisStart), week_start: thisStart, note: "Event counts by timestamp in each window (Mon–Sun UTC). Won is counted when the lead entered WON (updated_at); signed value sums jobs created in the window." }); });
-export const APP_VERSION = "v126";
+export const APP_VERSION = "v127";
 app.get("/api/health/deep", (_req: any, res) => { let dbOk = true; try { db.prepare("SELECT 1").get(); } catch { dbOk = false; } res.json({ ok: dbOk, db: dbOk ? "ok" : "error", version: APP_VERSION, jobs: jobStats(), outbox_pending: outboxPending(), time: now() }); });
 app.get("/api/admin/platform", requireAuth, requirePlatformAdmin, (_req: any, res) => { res.json({ workspaces: (db.prepare("SELECT COUNT(*) c FROM workspaces").get() as any).c, users: (db.prepare("SELECT COUNT(*) c FROM users").get() as any).c, jobs: jobStats(), outbox_pending: outboxPending(), dead_jobs: db.prepare("SELECT id, kind, attempts, last_error, created_at FROM background_jobs WHERE status='dead' ORDER BY created_at DESC LIMIT 10").all(), dead_deliveries: (db.prepare("SELECT COUNT(*) c FROM outcome_deliveries WHERE last_status IN ('dead','dead_letter','failed') AND superseded_at IS NULL").get() as any).c }); });
 app.post("/api/admin/impersonate", requireAuth, requirePlatformAdmin, (req: any, res) => {
@@ -4026,6 +4026,38 @@ app.get("/api/myday", requireAuth, (req: any, res) => {
   res.json({ overdue_tasks, today_tasks, my_leads_due, approvals_waiting, approvals_count: approvals_waiting.length, followups_due, wins_week: { count: wins.c, value: wins.v }, inbox_open, inbox_count, timesheet_alert, field_alert });
 });
 // ---------- slice 9: activity pulse + follow-ups ----------
+
+// ---------- field mode (phone shell for technicians / PMs) ----------
+app.get("/api/field/home", requireAuth, (req: any, res) => {
+  const ws = req.user.workspace_id, me = req.user.id;
+  const today = todayStr();
+  ensureDay(ws, today);
+  const jobOf = (wo: any) => db.prepare("SELECT j.id, j.project_no, j.stage, l.service_requested, c.name customer FROM jobs j JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE j.id=?").get(wo.job_id) as any;
+  const running = (db.prepare("SELECT * FROM wo_time_entries WHERE workspace_id=? AND user_id=? AND started_at IS NOT NULL AND ended_at IS NULL ORDER BY started_at").all(ws, me) as any[]).map((e: any) => {
+    const wo = db.prepare("SELECT * FROM work_orders WHERE id=?").get(e.work_order_id) as any;
+    const jobRow = wo ? db.prepare("SELECT * FROM jobs WHERE id=?").get(wo.job_id) as any : null;
+    return { ...e, wo_title: wo?.title || "Work order", wo_no: wo ? woDisplayNo(jobRow, wo.seq) : "", job: wo ? jobOf(wo) : null };
+  });
+  const woRows = db.prepare(`SELECT DISTINCT w.* FROM work_orders w LEFT JOIN work_order_crew cr ON cr.work_order_id=w.id
+    WHERE w.workspace_id=? AND w.status NOT IN ('completed','cancelled') AND (w.pm_id=? OR cr.user_id=?)
+    ORDER BY CASE WHEN w.scheduled_start IS NULL THEN 1 ELSE 0 END, w.scheduled_start, w.created_at`).all(ws, me, me) as any[];
+  const work_orders = woRows.map((w: any) => ({ ...decorateWO(ws, w), job: jobOf(w) }));
+  const jobMap = new Map<string, any>();
+  for (const w of work_orders) if (w.job && !jobMap.has(w.job.id)) jobMap.set(w.job.id, { ...w.job, open_wos: 0 });
+  for (const w of work_orders) if (w.job && jobMap.has(w.job.id)) jobMap.get(w.job.id).open_wos++;
+  const tasks = db.prepare(`SELECT t.*, l.service_requested, c.name contact_name FROM tasks t JOIN leads l ON l.id=t.lead_id LEFT JOIN contacts c ON c.id=l.contact_id
+    WHERE t.workspace_id=? AND t.assignee_id=? AND t.status='open' AND (t.due_at IS NULL OR t.due_at < ?) ORDER BY t.due_at`).all(ws, me, new Date(Date.now() + 86400000).toISOString());
+  const report = db.prepare("SELECT * FROM field_reports WHERE workspace_id=? AND manager_id=? AND report_date=?").get(ws, me, today) as any;
+  const yday = new Date(Date.now() - 86400000).toLocaleDateString("en-CA");
+  ensureDay(ws, yday);
+  const yReport = db.prepare("SELECT * FROM field_reports WHERE workspace_id=? AND manager_id=? AND report_date=?").get(ws, me, yday) as any;
+  const wk = weekStartOf(new Date());
+  const hours = db.prepare("SELECT COALESCE(SUM(hours),0) h FROM wo_time_entries WHERE workspace_id=? AND user_id=? AND work_date=?").get(ws, me, today) as any;
+  const weekHours = db.prepare("SELECT COALESCE(SUM(hours),0) h FROM wo_time_entries WHERE workspace_id=? AND user_id=? AND work_date>=?").get(ws, me, wk) as any;
+  res.json({ me: { id: me, name: req.user.name, role: req.user.role }, today, running, work_orders, jobs: [...jobMap.values()], tasks,
+    report_today: report || null, report_yesterday_missing: !!(yReport && yReport.status === "missing"), hours_today: hours.h || 0, hours_week: weekHours.h || 0 });
+});
+
 app.get("/api/activity", requireAuth, (req: any, res) => {
   const rows = db.prepare(`SELECT e.*, e.type AS event_type, c.name contact_name, l.service_requested, u.name actor_name FROM lead_events e JOIN leads l ON l.id=e.lead_id LEFT JOIN contacts c ON c.id=l.contact_id LEFT JOIN users u ON u.id=e.actor WHERE e.workspace_id=? ORDER BY e.created_at DESC LIMIT 60`).all(req.user.workspace_id);
   res.json({ events: rows });
