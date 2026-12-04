@@ -742,7 +742,7 @@ aside.rail button.on .nshort { background:#ffffff22; }
 
 /* ---------- Sheet (work order) & modal (inspection) shells ---------- */
 .cx-scrim { position:fixed; inset:0; background:rgba(8,25,16,.48); z-index:1200; display:flex; justify-content:flex-end; }
-.cx-sheet { background:#fff; width:600px; max-width:96vw; height:100%; display:flex; flex-direction:column; box-shadow:-12px 0 40px rgba(0,0,0,.25); animation:cxSlide .18s ease-out; }
+.cx-sheet { background:#fff; width:740px; max-width:96vw; height:100%; display:flex; flex-direction:column; box-shadow:-12px 0 40px rgba(0,0,0,.25); animation:cxSlide .18s ease-out; }
 @keyframes cxSlide { from { transform:translateX(30px); opacity:.4; } to { transform:none; opacity:1; } }
 .cx-sheet-head { flex:none; background:#fff; z-index:5; padding:13px 20px 0; border-bottom:1px solid var(--cx-line2); }
 .cx-sheet-body { padding:12px 20px 16px; overflow-y:auto; flex:1; }
@@ -1543,3 +1543,7 @@ aside .cnt { background:#f59e0b; color:#231a00; }
 .modal.cxJob .path .stage { height: 40px; font-size: 11px; line-height: 1.25; padding: 4px 6px; }
 label.f input, label.f select, label.f textarea { font-weight: 400; }
 .cx-glance .v { white-space: nowrap; font-size: 16px; }
+/* v135: roomier sheet text areas */
+.cx-sheet textarea { min-height: 78px; }
+.cx-sheet-body { padding: 14px 24px 18px; }
+.cx-sheet-head { padding: 13px 24px 0; }
