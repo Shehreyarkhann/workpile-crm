@@ -1499,3 +1499,20 @@ aside .cnt { background:#f59e0b; color:#231a00; }
 .fdArrive { display: flex; align-items: center; gap: 10px; border-color: #BFE3CF; background: #F0F9F2; }
 .fdProg { height: 8px; border-radius: 99px; background: #EEF2EE; overflow: hidden; margin-bottom: 12px; }
 .fdProg span { display: block; height: 100%; background: var(--ds-pine); border-radius: 99px; transition: width .25s; }
+.fdSeq { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--ds-deep); color: #fff; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.fdSumRow { display: flex; gap: 8px; }
+.fdSumRow > span { flex: 1; display: flex; flex-direction: column; gap: 1px; padding: 10px 6px; border: 1px solid var(--ds-line); border-radius: 10px; }
+.fdSumRow b { font-size: 19px; letter-spacing: -0.01em; }
+.fdSumRow small { color: var(--ds-mut); font-size: 12px; }
+.fdSig { width: 100%; height: 150px; border: 1.5px dashed var(--ds-line); border-radius: 10px; background: #FDFEFD; display: block; }
+.fdLock { position: fixed; inset: 0; z-index: 400; background: var(--ds-bg, #F7F8F6); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px; text-align: center; }
+.fdLock h2 { margin: 8px 0 0; font-size: 22px; letter-spacing: -0.02em; }
+.fdLockMark { width: 52px; height: 52px; border-radius: 14px; background: var(--ds-deep); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+.fdDots { display: flex; gap: 12px; margin: 16px 0 4px; }
+.fdDots span { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ds-deep); }
+.fdDots span.on { background: var(--ds-deep); }
+.fdLockErr { color: #B91C1C; font-weight: 600; margin: 4px 0 0; }
+.fdPad { display: grid; grid-template-columns: repeat(3, 76px); gap: 10px; margin: 14px 0 18px; }
+.fdPad button { height: 64px; border-radius: 50%; border: 1px solid var(--ds-line); background: #fff; font-size: 24px; font-weight: 600; color: var(--ds-ink); cursor: pointer; }
+.fdPad button:active { background: var(--ds-hover); }
+.fdArriveK { display: block; }

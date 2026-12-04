@@ -5315,6 +5315,51 @@ function useGeo() {
   return geo;
 }
 
+
+const fdPinHash = async (pin: string) => { try { const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("wp-field-" + pin)); return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join(""); } catch { let h = 0; const str = "wp-field-" + pin; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0; return "f" + h; } };
+
+function FieldLock({ onUnlock, onExit }: any) {
+  const [pin, setPin] = useState(""); const [err, setErr] = useState("");
+  const tap = async (d: string) => {
+    if (pin.length >= 4) return;
+    const next = pin + d; setPin(next);
+    if (next.length === 4) { const h = await fdPinHash(next); if (h === localStorage.getItem("wp_fd_pin")) { setPin(""); setErr(""); onUnlock(); } else { setErr("Wrong PIN — try again"); setPin(""); } }
+  };
+  return (<div className="fdLock">
+    <span className="fdLockMark"><Ico n="box" s={26} /></span>
+    <h2>Workpile Field</h2>
+    <p className="muted">Enter your PIN to continue</p>
+    <div className="fdDots">{[0, 1, 2, 3].map(i => <span key={i} className={pin.length > i ? "on" : ""} />)}</div>
+    {err && <p className="fdLockErr">{err}</p>}
+    <div className="fdPad">{["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"].map((d, i) => d === "" ? <span key={i} /> : <button key={i} onClick={() => d === "del" ? setPin(pin.slice(0, -1)) : tap(d)}>{d === "del" ? "⌫" : d}</button>)}</div>
+    <button className="btn ghost" onClick={() => onExit()}>Use the full app instead</button>
+  </div>);
+}
+
+function FieldSummary({ sum, home, openWO, goToday }: any) {
+  const others = (home?.work_orders || []).filter((w: any) => w.id !== sum.woId && w.status !== "completed");
+  const next = [...others].sort((a: any, b: any) => (a.distance_mi ?? 1e9) - (b.distance_mi ?? 1e9))[0];
+  return (<div>
+    <div className="fdCard" style={{ textAlign: "center", padding: 26 }}>
+      <span style={{ color: "var(--ds-pine)", display: "inline-flex" }}><Ico n="checksq" s={36} /></span>
+      <h3 style={{ margin: "10px 0 2px" }}>Job done</h3>
+      <p className="muted" style={{ margin: "0 0 14px" }}>{sum.display_no} · {sum.title}</p>
+      <div className="fdSumRow">
+        <span><b>{sum.hours}</b><small>logged</small></span>
+        <span><b>{sum.photos}</b><small>photos</small></span>
+        <span><b>{sum.checklist}</b><small>checklist</small></span>
+      </div>
+    </div>
+    {next ? <div className="fdCard">
+      <span className="fdArriveK">Next stop</span>
+      <b style={{ fontSize: 16.5 }}>{next.title}</b>
+      <p className="muted" style={{ margin: "2px 0 10px", fontSize: 13.5 }}>{next.job?.customer || ""}{next.distance_mi != null ? " · " + next.distance_mi.toFixed(1) + " mi away" : ""}</p>
+      <button className="btn fdBig" style={{ width: "100%" }} onClick={() => openWO(next.id)}>Go to next stop</button>
+    </div> : <div className="fdCard" style={{ textAlign: "center" }}><b>That was the last one on your list.</b></div>}
+    <button className="btn ghost" style={{ width: "100%", minHeight: 48 }} onClick={goToday}>Back to today</button>
+  </div>);
+}
+
 function FieldShell({ user, onExit }: any) {
   const [tab, setTab] = useState("today");
   const [woId, setWoId] = useState("");
@@ -5322,6 +5367,9 @@ function FieldShell({ user, onExit }: any) {
   const [err, setErr] = useState("");
   const geo = useGeo();
   const [inspId, setInspId] = useState("");
+  const [summary, setSummary] = useState<any>(null);
+  const [locked, setLocked] = useState(false);
+  useEffect(() => { let hid = 0; const vis = () => { if (document.hidden) hid = Date.now(); else if (hid && Date.now() - hid > 15 * 60000 && localStorage.getItem("wp_fd_pin")) setLocked(true); }; document.addEventListener("visibilitychange", vis); return () => document.removeEventListener("visibilitychange", vis); }, []);
   const [queuedN, setQueuedN] = useState(0);
   useEffect(() => { const f = () => { fdFlush().then(() => setQueuedN(fdQueue().length)); }; f(); window.addEventListener("online", f); return () => window.removeEventListener("online", f); }, []);
   const openInsp = (iid: string) => { setInspId(iid); setTab("insp"); };
@@ -5337,12 +5385,14 @@ function FieldShell({ user, onExit }: any) {
     {!home && !err && <p className="muted" style={{ padding: 12 }}>Loading your day…</p>}
     {home && tab === "today" && <FieldToday home={home} openWO={openWO} openInsp={openInsp} goTab={setTab} reload={load} geo={geo} />}
     {home && tab === "jobs" && <FieldJobs home={home} openWO={openWO} />}
-    {tab === "wo" && woId && <FieldWO id={woId} geo={geo} back={() => { setTab("jobs"); load(); }} />}
+    {tab === "wo" && woId && <FieldWO id={woId} geo={geo} back={() => { setTab("jobs"); load(); }} onCompleted={(sum: any) => { setSummary(sum); setTab("done"); load(); }} />}
+    {tab === "done" && summary && <FieldSummary sum={summary} home={home} openWO={openWO} goToday={() => setTab("today")} />}
     {tab === "near" && <FieldNear geo={geo} openWO={openWO} openInsp={openInsp} />}
     {tab === "insp" && inspId && <FieldInsp id={inspId} back={() => { setTab("today"); load(); }} />}
     {home && tab === "time" && <FieldTime home={home} reload={load} openWO={openWO} />}
     {home && tab === "report" && <FieldReport home={home} reload={load} />}
-    {tab === "more" && <FieldMore user={user} onExit={onExit} />}
+    {tab === "more" && <FieldMore user={user} onExit={onExit} lockNow={() => setLocked(true)} />}
+    {locked && <FieldLock onUnlock={() => setLocked(false)} onExit={onExit} />}
     <nav className="fdNav">{tabs.map(([k, ic, lab]) => <button key={k} className={(tab === k || (k === "jobs" && tab === "wo")) ? "on" : ""} onClick={() => setTab(k)}><Ico n={ic} s={21} /><span>{lab}</span></button>)}</nav>
   </div>);
 }
@@ -5355,6 +5405,9 @@ function FieldToday({ home, openWO, openInsp, goTab, reload, geo }: any) {
   const hour = new Date().getHours();
   const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const runningH = (home.running || []).reduce((a: number, e: any) => a + (nowMs - new Date(e.started_at).getTime()) / 3600000, 0);
+  const hasDist = (home.work_orders || []).some((w: any) => w.distance_mi != null);
+  const orderedWOs = hasDist ? [...(home.work_orders || [])].sort((a: any, b: any) => (a.distance_mi ?? 1e9) - (b.distance_mi ?? 1e9)) : (home.work_orders || []);
+  const nextStop = orderedWOs.find((w: any) => w.status !== "completed");
   const doneTask = async (t: any) => { await offlinePost(`/api/tasks/${t.id}/complete`, {}, "Task done"); toast("Task done"); reload(); };
   return (<div>
     <h2 className="fdTitle">{greet}, {first}</h2>
@@ -5363,17 +5416,19 @@ function FieldToday({ home, openWO, openInsp, goTab, reload, geo }: any) {
     {home.report_yesterday_missing && <button className="fdCard fdWarn" onClick={() => goTab("report")}><b>Yesterday's field report is missing</b><span>Tap to file it from the Report tab.</span></button>}
     {arrivals.map((w: any) => <div key={"arr" + w.id} className="fdCard fdArrive"><div style={{ flex: 1, minWidth: 0 }}><b>You're at {w.job?.customer || "the site"}</b><span className="muted" style={{ display: "block", fontSize: 13 }}>{w.display_no} — {w.title}</span></div><button className="btn" onClick={async () => { await api("/api/field/checkin", { method: "POST", body: { entity_type: "work_order", entity_id: w.id, lat: geo?.lat, lng: geo?.lng } }); setCheckedIn(prev => new Set(prev).add(w.id)); toast("Checked in"); }}>Check in</button></div>)}
     <div className="fdStats"><div className="fdStat"><span>Hours today</span><b>{(Number(home.hours_today || 0) + runningH).toFixed(1)}h</b></div><div className="fdStat"><span>Hours this week</span><b>{(Number(home.hours_week || 0) + runningH).toFixed(1)}h</b></div><div className="fdStat"><span>Open work orders</span><b>{(home.work_orders || []).length}</b></div></div>
-    <h3 className="fdH">My work orders</h3>
-    {(home.work_orders || []).length === 0 && <div className="fdCard muted">Nothing assigned to you right now. New work orders from your PM will show up here.</div>}
-    {(home.work_orders || []).map((w: any) => <FieldWOCard key={w.id} w={w} openWO={openWO} />)}
+    {hasDist && nextStop && <div className="fdCard fdArrive"><div style={{ flex: 1, minWidth: 0 }}><span className="fdArriveK">Next stop</span><b>{nextStop.title}</b><span className="muted" style={{ display: "block", fontSize: 13.5 }}>{nextStop.job?.customer || ""} · {nextStop.distance_mi != null ? nextStop.distance_mi.toFixed(1) + " mi" : ""}</span></div>{nextStop.site_lat != null && <a className="btn ghost small" style={{ textDecoration: "none" }} href={`https://www.google.com/maps/dir/?api=1&destination=${nextStop.site_lat},${nextStop.site_lng}`} target="_blank" rel="noreferrer">Navigate</a>}<button className="btn small" onClick={() => openWO(nextStop.id)}>Open</button></div>}
+    <h3 className="fdH">My work orders{hasDist ? " · nearest first" : ""}</h3>
+    {(home.work_orders || []).length === 0 && <div className="fdCard muted">{home.completed_today > 0 ? `All caught up — ${home.completed_today} job${home.completed_today > 1 ? "s" : ""} finished today.` : "Nothing assigned to you right now. New work orders from your PM will show up here."}</div>}
+    {orderedWOs.map((w: any, idx: number) => <FieldWOCard key={w.id} w={w} seq={hasDist ? idx + 1 : 0} openWO={openWO} />)}
     {(home.inspections || []).length > 0 && <><h3 className="fdH">My inspections</h3>{home.inspections.map((i: any) => <button key={i.id} className="fdCard fdWOCard" onClick={() => openInsp(i.id)}><span className="fdWOMain"><b>{i.title}</b><span className="muted">{i.customer || ""} · {i.project_no || ""}</span>{i.scheduled_start ? <span className="muted">{new Date(i.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span> : null}</span><span className="fdWOSide"><span className={`fdPill ${i.status}`}>{i.status === "in_progress" ? "In progress" : "Scheduled"}</span><span className="muted" style={{ fontSize: 12 }}>{i.progress?.answered || 0}/{i.progress?.total || 0} answered</span></span></button>)}</>}
     {(home.tasks || []).length > 0 && <><h3 className="fdH">My tasks</h3>{home.tasks.map((t: any) => <div key={t.id} className="fdCard fdTask"><button className="fdCheck" aria-label="Mark done" onClick={() => doneTask(t)} /><div style={{ flex: 1, minWidth: 0 }}><b>{t.title}</b><span className="muted" style={{ display: "block", fontSize: 13 }}>{t.contact_name || ""}{t.service_requested ? " · " + t.service_requested : ""}{t.due_at ? " · due " + new Date(t.due_at).toLocaleDateString() : ""}</span></div></div>)}</>}
   </div>);
 }
 
-function FieldWOCard({ w, openWO }: any) {
+function FieldWOCard({ w, openWO, seq }: any) {
   const chk = w.checklist || { t: 0, d: 0 };
   return (<button className="fdCard fdWOCard" onClick={() => openWO(w.id)}>
+    {seq ? <span className="fdSeq">{seq}</span> : null}
     <span className="fdWOMain"><b>{w.display_no} — {w.title}</b><span className="muted">{w.job ? `${w.job.customer || ""} · ${w.job.service_requested || ""}` : ""}</span>{w.location ? <span className="muted">{w.location}</span> : null}{w.scheduled_start ? <span className="muted">{new Date(w.scheduled_start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span> : null}{w.distance_mi != null ? <span className="muted">{w.distance_mi < 0.1 ? "Here" : w.distance_mi.toFixed(1) + " mi away"}</span> : null}</span>
     <span className="fdWOSide"><span className={`fdPill ${w.status}`}>{fdStatusWord(w.status)}</span>{chk.t > 0 && <span className="muted" style={{ fontSize: 12 }}>{chk.d}/{chk.t} checks</span>}{w.photo_count > 0 && <span className="muted" style={{ fontSize: 12 }}>{w.photo_count} photos</span>}</span>
   </button>);
@@ -5393,7 +5448,7 @@ function FieldJobs({ home, openWO }: any) {
   </div>);
 }
 
-function FieldWO({ id, back, geo }: any) {
+function FieldWO({ id, back, geo, onCompleted }: any) {
   const [d, setD] = useState<any>(null);
   const [gate, setGate] = useState("");
   const [done, setDone] = useState(false);
@@ -5402,13 +5457,17 @@ function FieldWO({ id, back, geo }: any) {
   const [hrs, setHrs] = useState(""); const [hrsNote, setHrsNote] = useState("");
   const [mat, setMat] = useState({ description: "", qty: "1", unit_cost: "" });
   const [busy, setBusy] = useState("");
+  const sigRef = useRef<HTMLCanvasElement>(null); const sigDraw = useRef(false); const sigLast = useRef<any>(null); const sigTouched = useRef(false);
+  const [signer, setSigner] = useState(""); const [sigSaved, setSigSaved] = useState(false);
   const nowMs = useNow();
   const load = () => { api(`/api/work-orders/${id}`).then((r: any) => { setD(r); }).catch(() => {}); };
   useEffect(load, [id]);
   if (!d) return <p className="muted" style={{ padding: 12 }}>Loading work order…</p>;
   const myRunning = (d.time_entries || []).find((e: any) => e.started_at && !e.ended_at);
   const patch = async (body: any) => { setBusy("s"); try { await api(`/api/work-orders/${id}`, { method: "PATCH", body }); setGate(""); load(); } catch (e: any) { setGate(fdGateText(e)); } setBusy(""); };
-  const complete = async () => { setBusy("c"); try { await api(`/api/work-orders/${id}`, { method: "PATCH", body: { status: "completed" } }); setDone(true); } catch (e: any) { setGate(fdGateText(e)); } setBusy(""); };
+  const complete = async () => { setBusy("c"); try { await api(`/api/work-orders/${id}`, { method: "PATCH", body: { status: "completed" } });
+    if (onCompleted) { const mins = (d.time_entries || []).reduce((a: number, e: any) => a + (e.duration_min || 0), 0); const chk = d.checklist_items || []; onCompleted({ woId: id, title: d.title, display_no: d.display_no, hours: mins >= 60 ? (Math.round(mins / 6) / 10) + "h" : mins + "m", photos: (d.files || []).filter((f: any) => String(f.mime || "").startsWith("image/")).length, checklist: chk.length ? chk.filter((c: any) => c.done).length + "/" + chk.length : "—" }); return; }
+    setDone(true); } catch (e: any) { setGate(fdGateText(e)); } setBusy(""); };
   const upload = async (f: File, tag?: string) => {
     setBusy("u");
     try {
@@ -5420,6 +5479,12 @@ function FieldWO({ id, back, geo }: any) {
     } catch { toast("Upload failed — check signal and retry"); }
     setBusy("");
   };
+  const sigCtx = () => { const c = sigRef.current; if (!c) return null; if (!c.dataset.init) { const r = c.getBoundingClientRect(); const dpr = window.devicePixelRatio || 1; c.width = Math.max(280, r.width) * dpr; c.height = 150 * dpr; const x = c.getContext("2d"); if (!x) return null; x.scale(dpr, dpr); x.strokeStyle = "#083B25"; x.lineWidth = 2.5; x.lineCap = "round"; x.lineJoin = "round"; c.dataset.init = "1"; } return c.getContext("2d"); };
+  const sigPos = (e: any) => { const c = sigRef.current!; const r = c.getBoundingClientRect(); const t = e.touches ? e.touches[0] : e; return { x: t.clientX - r.left, y: t.clientY - r.top }; };
+  const sigDown = (e: any) => { e.preventDefault(); const x = sigCtx(); if (!x) return; sigDraw.current = true; sigTouched.current = true; sigLast.current = sigPos(e); };
+  const sigMove = (e: any) => { if (!sigDraw.current) return; e.preventDefault(); const x = sigCtx(); if (!x) return; const p = sigPos(e); x.beginPath(); x.moveTo(sigLast.current.x, sigLast.current.y); x.lineTo(p.x, p.y); x.stroke(); sigLast.current = p; };
+  const sigClear = () => { const c = sigRef.current; const x = sigCtx(); if (c && x) x.clearRect(0, 0, c.width, c.height); sigTouched.current = false; setSigSaved(false); };
+  const sigSave = async () => { const c = sigRef.current; if (!c || !sigTouched.current) return toast("Ask the customer to sign first"); setBusy("sig"); try { const blob = await new Promise<Blob | null>(r => c.toBlob(r, "image/png")); if (!blob) throw new Error("x"); const b64 = await fdB64(blob); const r: any = await fdSend("POST", "/api/attachments", { entity_type: "work_order", entity_id: id, name: "Customer sign-off" + (signer.trim() ? " — " + signer.trim() : "") + ".png", mime: "image/png", data_base64: b64, category: "signoff" }, "Sign-off"); setSigSaved(true); toast(r?.queued ? "Sign-off queued — will upload with signal" : "Sign-off saved"); load(); } catch { toast("Couldn't save the sign-off"); } setBusy(""); };
   const photos = (d.files || []).filter((f: any) => String(f.mime || "").startsWith("image/"));
   const otherFiles = (d.files || []).filter((f: any) => !String(f.mime || "").startsWith("image/"));
   if (done) return (<div className="fdCard" style={{ textAlign: "center", padding: 28 }}><span style={{ color: "var(--ds-pine)", display: "inline-flex" }}><Ico n="checksq" s={34} /></span><h3 style={{ margin: "10px 0 4px" }}>Work order completed</h3><p className="muted">{d.display_no} is done. Your PM can see the photos, notes and time.</p><button className="btn fdBig" style={{ width: "100%" }} onClick={back}>Back to my jobs</button></div>);
@@ -5445,7 +5510,15 @@ function FieldWO({ id, back, geo }: any) {
         : <button className="btn fdBig" style={{ width: "100%" }} disabled={busy === "s"} onClick={async () => { try { await api(`/api/work-orders/${id}/time/start`, { method: "POST", body: {} }); toast("Timer started"); load(); } catch (e: any) { setGate(fdGateText(e)); } }}>Start timer</button>}
       {d.status !== "in_progress" && d.status !== "completed" && <button className="btn fdBig" style={{ width: "100%", marginTop: 8 }} disabled={busy === "s"} onClick={() => patch({ status: "in_progress" })}>Start work</button>}
       {d.status === "in_progress" && <div className="fdSeg">{[0, 25, 50, 75].map(p => <button key={p} className={(d.percent_complete || 0) === p ? "on" : ""} onClick={() => patch({ percent_complete: p })}>{p}%</button>)}<button className={(d.percent_complete || 0) === 100 ? "on" : ""} onClick={() => patch({ percent_complete: 100 })}>100%</button></div>}
-      {d.status !== "completed" && <button className="btn fdBig fdComplete" disabled={busy === "c"} onClick={complete}>Complete work order</button>}
+      {d.status !== "completed" && <div className="fdCard">
+      <h3 className="fdCardH">Customer sign-off <span className="muted" style={{ fontWeight: 500, fontSize: 12.5 }}>optional</span></h3>
+      {sigSaved ? <p style={{ margin: 0 }}><b>Signed and saved.</b> <span className="muted">It is attached to this work order.</span></p> : <>
+        <canvas ref={sigRef} className="fdSig" style={{ touchAction: "none" }} onPointerDown={sigDown} onPointerMove={sigMove} onPointerUp={() => { sigDraw.current = false; }} onPointerLeave={() => { sigDraw.current = false; }} />
+        <input placeholder="Customer name (optional)" value={signer} onChange={e => setSigner(e.target.value)} style={{ marginTop: 8 }} />
+        <div className="fdUpRow" style={{ marginTop: 8 }}><button className="btn ghost" onClick={sigClear}>Clear</button><button className="btn" disabled={busy === "sig"} onClick={sigSave}>Save sign-off</button></div>
+      </>}
+    </div>}
+    {d.status !== "completed" && <button className="btn fdBig fdComplete" disabled={busy === "c"} onClick={complete}>Complete work order</button>}
     </div>
     <h3 className="fdH">Checklist</h3>
     <div className="fdCard" style={{ padding: 6 }}>
@@ -5621,11 +5694,14 @@ function FieldReport({ home, reload }: any) {
   const r = home.report_today;
   const [notes, setNotes] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
-  if (!r) return (<div><h2 className="fdTitle">Daily report</h2><div className="fdCard muted">No daily field report is expected for your role. Reports are tracked for PMs and lead owners.</div></div>);
+  const filedR = sent || r?.status === "submitted";
+  const recapCard = (home.completed_today > 0 || home.inspections_submitted_today > 0 || filedR) ? (<div className="fdCard"><h3 style={{ margin: "0 0 8px", fontSize: 16 }}>Today's recap</h3><div className="fdSumRow"><span><b>{home.completed_today || 0}</b><small>jobs done</small></span><span><b>{home.inspections_submitted_today || 0}</b><small>inspections in</small></span><span><b>{Number(home.hours_today || 0).toFixed(1)}h</b><small>hours logged</small></span><span><b>{filedR ? "Filed" : "Open"}</b><small>report</small></span></div>{filedR && (home.work_orders || []).length === 0 && <p style={{ margin: "10px 0 0" }}><b>You're done for today.</b> <span className="muted">Everything is filed.</span></p>}</div>) : null;
+  if (!r) return (<div><h2 className="fdTitle">Daily report</h2>{recapCard}<div className="fdCard muted">No daily field report is expected for your role. Reports are tracked for PMs and lead owners.</div></div>);
   const submitted = r.status === "submitted" || sent;
   return (<div>
     <h2 className="fdTitle">Daily report</h2>
     <p className="fdSub">{home.today} · {submitted ? "Submitted" : "Not filed yet"}</p>
+    {recapCard}
     {home.report_yesterday_missing && <div className="fdCard fdWarn" style={{ marginBottom: 10 }}><b>Yesterday's report is still missing</b><span>Your PM can see that. File today's now, and mention yesterday in the notes.</span></div>}
     <div className="fdCard">
       <label className="fdLab">What got done today</label>
@@ -5636,7 +5712,10 @@ function FieldReport({ home, reload }: any) {
   </div>);
 }
 
-function FieldMore({ user, onExit }: any) {
+function FieldMore({ user, onExit, lockNow }: any) {
+  const [pinSet, setPinSet] = useState(!!localStorage.getItem("wp_fd_pin"));
+  const [p1, setP1] = useState(""); const [p2, setP2] = useState("");
+  const savePin = async () => { if (p1.length !== 4) return toast("PIN must be 4 digits"); if (p1 !== p2) return toast("PINs don't match"); localStorage.setItem("wp_fd_pin", await fdPinHash(p1)); setPinSet(true); setP1(""); setP2(""); toast("PIN set — the app locks after 15 minutes away"); };
   const out = async () => { await fetch("/api/auth/logout", { method: "POST" }).catch(() => {}); location.reload(); };
   const link = (lab: string, ic: string, view?: string) => <button className="fdCard fdLink" onClick={() => onExit(view)}><Ico n={ic} s={19} /><span style={{ flex: 1, textAlign: "left" }}>{lab}</span><span className="muted">›</span></button>;
   return (<div>
@@ -5647,6 +5726,11 @@ function FieldMore({ user, onExit }: any) {
     {link("Schedule", "calendar", "planner")}
     {link("Inbox", "chat", "inbox")}
     {link("Projects", "kanban", "projects")}
+    <h3 className="fdH">App lock</h3>
+    <div className="fdCard">
+      {pinSet ? <><p style={{ margin: "0 0 10px" }}>A PIN is set. Field mode locks itself after 15 minutes in the background.</p><div className="fdUpRow"><button className="btn ghost" onClick={lockNow}>Lock now</button><button className="btn ghost" onClick={() => { localStorage.removeItem("wp_fd_pin"); setPinSet(false); toast("PIN removed"); }}>Remove PIN</button></div></>
+      : <><p className="muted" style={{ margin: "0 0 10px", fontSize: 13.5 }}>Set a 4-digit PIN for quick re-entry when you come back to the app.</p><div className="fdAddRow" style={{ padding: 0 }}><input type="password" inputMode="numeric" maxLength={4} placeholder="New PIN" value={p1} onChange={e => setP1(e.target.value.replace(/\D/g, ""))} /><input type="password" inputMode="numeric" maxLength={4} placeholder="Repeat PIN" value={p2} onChange={e => setP2(e.target.value.replace(/\D/g, ""))} /></div><button className="btn" style={{ width: "100%", marginTop: 10, minHeight: 46 }} onClick={savePin}>Set PIN</button></>}
+    </div>
     <button className="fdCard fdLink" onClick={out}><Ico n="x" s={19} /><span style={{ flex: 1, textAlign: "left" }}>Sign out</span></button>
   </div>);
 }
