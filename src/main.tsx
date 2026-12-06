@@ -1743,9 +1743,25 @@ function Settings({ users, setUsers, priceBook, setPriceBook, onJump, me, theme,
   const loadAll = () => { api("/api/roles").then((r: any) => setRoleOpts(r?.roles || [])).catch(() => {}); api("/api/settings").then(setS).catch(() => {}); api("/api/templates").then(setTpls).catch(() => {}); api("/api/services").then(setSvcs).catch(() => {}); api("/api/api-keys").then(setKeys).catch(() => {}); api("/api/webhooks").then(setHooks).catch(() => {}); api("/api/flags").then(setFlags).catch(() => {}); api("/api/oauth/status").then(setOauth).catch(() => {}); api("/api/users").then(setUsers).catch(() => {}); api("/api/price-book").then(setPriceBook).catch(() => {}); };
   useEffect(loadAll, []);
   const T = ({ id, children }: any) => <button className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{children}</button>;
+  const N = ({ id, children }: any) => <button className={"setItem" + (tab === id ? " on" : "")} onClick={() => setTab(id)}>{children}</button>;
   return (<div><h2 className="pt">Settings</h2><p className="sub">Workspace, team, billing and integrations.</p>
+    <div className="setWrap">
+      <nav className="setNav">
+        <div className="setGrp">Personal</div>
+        <N id="appearance">Appearance</N>
+        {(canSettings || me?.permissions?.can_billing) && <div className="setGrp">Workspace</div>}
+        {canSettings && <N id="workspace">Workspace</N>}
+        {me?.permissions?.can_billing && <N id="billing">Billing</N>}
+        {(canTeam || canSettings) && <div className="setGrp">Team</div>}
+        {canTeam && <N id="team">Team</N>}
+        {canTeam && <N id="access">Access & Roles</N>}
+        {canSettings && <N id="workers">Workers</N>}
+        {canSettings && <><div className="setGrp">Catalog</div><N id="pricebook">Price Book</N><N id="templates">Templates</N><N id="services">Services</N><N id="cfields">Custom Fields</N></>}
+        {canSettings && <><div className="setGrp">Automation</div><N id="rules">Inbox Rules</N><N id="assign">Assignment</N><N id="rates">Labor & Rates</N></>}
+        {canSettings && <><div className="setGrp">System</div><N id="integrations">Integrations</N></>}
+      </nav>
+      <div className="setMain">
     {msg && <div className="ok">{msg}</div>}
-    <div className="tabs"><T id="appearance">Appearance</T>{canSettings && <><T id="workspace">Workspace</T><T id="pricebook">Price Book</T><T id="templates">Templates</T><T id="services">Services</T></>}{canTeam && <T id="team">Team</T>}{canTeam && <T id="access">Access & Roles</T>}{canSettings && <T id="workers">Workers</T>}{canSettings && <T id="rates">Labor & Rates</T>}{canSettings && <T id="rules">Inbox Rules</T>}{canSettings && <T id="cfields">Custom Fields</T>}{canSettings && <T id="assign">Assignment</T>}{canSettings && <T id="integrations">Integrations</T>}{me?.permissions?.can_billing && <T id="billing">Billing</T>}</div>
     {tab === "appearance" && <ThemePicker theme={theme} setTheme={setTheme} />}
     {tab === "billing" && <Billing />}
     {!canSettings && !canTeam && tab !== "appearance" && <div className="card">Your access doesn't include settings or team management. Ask an owner or admin if you need something changed.</div>}
@@ -1813,6 +1829,8 @@ function Settings({ users, setUsers, priceBook, setPriceBook, onJump, me, theme,
         <h3 style={{ marginTop: 16 }}>Website form embed (captures TCPA consent automatically)</h3><p className="mono">&lt;script src="{location.origin}/embed/v1.js" data-workspace="YOUR_WORKSPACE" data-form="#lead-form"&gt;&lt;/script&gt;</p></div>
     </div>}
     {cfg && s && <IntegrationConfig id={cfg} s={s} setS={setS} keys={keys} hooks={hooks} oauth={oauth} loadAll={loadAll} onJump={onJump} msg={cfgMsg} setMsg={setCfgMsg} syncRange={syncRange} setSyncRange={setSyncRange} close={() => setCfg(null)} />}
+      </div>
+    </div>
   </div>);
 }
 
