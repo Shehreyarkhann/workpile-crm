@@ -6114,7 +6114,9 @@ function CmpFacilityDetail({ facId, setMsg, canEdit }: any) {
   const [rec, setRec] = useState<string | null>(null);
   const [tf, setTf] = useState<any>({ tank_type: "UST", standard_set: true });
   const [cf2, setCf2] = useState<any>({ comp_type: "sump" });
-  const load = async () => { setTree(await api("/api/compliance/facilities/" + facId)); setRelated(await api("/api/compliance/facilities/" + facId + "/related").catch(() => null)); setLinks(await api("/api/compliance/links").catch(() => [])); };
+  const [clients, setClients] = useState<any[]>([]);
+  const [xf, setXf] = useState<any>(null);
+  const load = async () => { setTree(await api("/api/compliance/facilities/" + facId)); setRelated(await api("/api/compliance/facilities/" + facId + "/related").catch(() => null)); setLinks(await api("/api/compliance/links").catch(() => [])); api("/api/compliance/clients").then(setClients).catch(() => {}); };
   useEffect(() => { load().catch(() => {}); }, [facId]);
   if (!tree) return <div className="card">Loading…</div>;
   const post = async (p: string, body: any, ok: string) => { await api(p, { method: "POST", body }); setMsg(ok); setRec(null); load(); };
@@ -6128,6 +6130,18 @@ function CmpFacilityDetail({ facId, setMsg, canEdit }: any) {
   return (<div className="card">
     <div className="rowflex" style={{ justifyContent: "space-between", alignItems: "flex-start" }}><div><b style={{ fontSize: 18 }}>{tree.name}</b><div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{tree.client?.name} · {tree.address} {tree.city} · {tree.county} County · {tree.jurisdictions} · PBS {tree.pbs_id || "—"}</div></div><span style={{ textAlign: "right" }}><div style={{ fontSize: 24, fontWeight: 800 }}>{tree.compliance_pct}%</div><div className="muted" style={{ fontSize: 12 }}>compliant</div></span></div>
     <div className="rowflex" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}><button className="btn ghost small" onClick={() => window.open("/api/compliance/facilities/" + facId + "/packet")}>Audit packet</button>{canEdit && <button className="btn ghost small" onClick={async () => { const r = await api(`/api/compliance/facilities/${facId}/portal-link`, { method: "POST", body: {} }); prompt("Client portal link (read-only, no pricing):", r.url); }}>Client portal link</button>}</div>
+    <div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}>
+      <div className="rowflex" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}><div className="secLabel">Client — who holds this facility</div>{canEdit && !xf && <button className="btn ghost small" onClick={() => setXf({ client_id: "", date: new Date().toISOString().slice(0, 10), note: "" })}>Transfer to another client</button>}</div>
+      {(tree.client_history || []).map((h: any) => <div key={h.id} className="rowflex" style={{ gap: 8, padding: "4px 0", fontSize: 13, flexWrap: "wrap" }}><b>{h.client_name}</b><span className="muted">{cmpD(h.from_date)} — {h.current ? "present" : cmpD(h.to_date)}</span>{h.current && <span style={{ fontSize: 11, fontWeight: 800, color: "#0E5C3A", textTransform: "uppercase", letterSpacing: ".04em" }}>Current</span>}{h.note ? <span className="muted">· {h.note}</span> : null}</div>)}
+      {xf && <div className="rowflex" style={{ gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+        <select style={{ width: 260 }} value={xf.client_id} onChange={e => setXf({ ...xf, client_id: e.target.value })}><option value="">New client…</option>{clients.filter((c: any) => c.id !== tree.client?.id).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <input type="date" style={{ width: 160 }} value={xf.date} onChange={e => setXf({ ...xf, date: e.target.value })} />
+        <input placeholder="Note (e.g. property sold)" style={{ width: 240 }} value={xf.note} onChange={e => setXf({ ...xf, note: e.target.value })} />
+        <button className="btn small" disabled={!xf.client_id} onClick={async () => { const r = await api(`/api/compliance/facilities/${facId}/transfer`, { method: "POST", body: xf }); setMsg(`Facility transferred to ${r.client_name} effective ${cmpD(r.effective)} — the full record carries over.`); setXf(null); load(); }}>Confirm transfer</button>
+        <button className="btn ghost small" onClick={() => setXf(null)}>Cancel</button>
+      </div>}
+      <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>The facility keeps one continuous record — tanks, due dates, tests, repairs and synced work stay put; only the holding client changes, and the transfer is written into the facility's history.</div>
+    </div>
     <CmpDiagram tree={tree} openTanks={openTanks} onToggleTank={toggleTank} onJump={jumpToComp} />
     {(tree.facility_obligations || []).length > 0 && <div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}><div className="secLabel">Facility filings & renewals</div>{tree.facility_obligations.map(obLine)}</div>}
     {related && <CmpSyncPanel related={related} />}

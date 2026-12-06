@@ -182,7 +182,7 @@ export function facilityTree(ws: string, facId: string): any {
     return { ...t, components: comps, status: comps.length ? tStatus : "compliant", pct: tTotal ? Math.round(100 * tOk / tTotal) : 100, attention: comps.filter((c: any) => c.status === "failed" || c.status === "overdue").length };
   });
   const facObs = (db.prepare("SELECT * FROM cmp_obligations WHERE facility_id=? ORDER BY next_due").all(facId) as any[]).map(o => obligationView2(o, todayIso));
-  return { ...facilityRollup(ws, fac, todayIso), client, tanks, facility_obligations: facObs };
+  return { ...facilityRollup(ws, fac, todayIso), client, tanks, facility_obligations: facObs, client_history: facilityClientHistory(ws, facId) };
 }
 // Sample dataset (the scope's Phase 0): 3 clients, 4 facilities, the 5-tank reference facility in mixed states.
 export function seedComplianceDemo(ws: string, userId: string): any {
@@ -522,14 +522,17 @@ export function relatedForFacility(ws: string, facId: string): any {
   if (!fac) return null;
   const client = db.prepare("SELECT * FROM cmp_clients WHERE id=?").get(fac.client_id) as any;
   if (!client) return { jobs: [], proposals: [], leads: [], notes: [], timeline: [] };
-  const nm = client.name;
-  const leads = db.prepare("SELECT l.id, l.lead_no, l.service_requested, l.state, l.est_value, l.next_action, l.next_action_due_at, l.created_at FROM leads l JOIN contacts c ON c.id=l.contact_id WHERE l.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY l.created_at DESC LIMIT 12").all(ws, nm) as any[];
-  const jobs = (db.prepare("SELECT j.id, j.project_no, j.stage, j.value, j.created_at, l.service_requested, l.id lead_id FROM jobs j JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE j.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY j.created_at DESC LIMIT 12").all(ws, nm) as any[]).map(j => ({
+  // v149: the facility's story covers every client who has held it — work done
+  // under a previous client still belongs to this facility's record.
+  const names = [...new Set([client.name, ...facilityClientHistory(ws, facId).map((h: any) => h.client_name).filter(Boolean)])] as string[];
+  const inNames = names.map(() => "LOWER(?)").join(",");
+  const leads = db.prepare(`SELECT l.id, l.lead_no, l.service_requested, l.state, l.est_value, l.next_action, l.next_action_due_at, l.created_at FROM leads l JOIN contacts c ON c.id=l.contact_id WHERE l.workspace_id=? AND LOWER(c.name) IN (${inNames}) ORDER BY l.created_at DESC LIMIT 12`).all(ws, ...names) as any[];
+  const jobs = (db.prepare(`SELECT j.id, j.project_no, j.stage, j.value, j.created_at, l.service_requested, l.id lead_id FROM jobs j JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE j.workspace_id=? AND LOWER(c.name) IN (${inNames}) ORDER BY j.created_at DESC LIMIT 12`).all(ws, ...names) as any[]).map(j => ({
     ...j,
     work_orders: db.prepare("SELECT id, title, status FROM work_orders WHERE job_id=? ORDER BY created_at LIMIT 8").all(j.id) as any[],
     inspections: db.prepare("SELECT id, title, status, result FROM inspections WHERE job_id=? ORDER BY created_at DESC LIMIT 6").all(j.id) as any[],
   }));
-  const proposals = db.prepare("SELECT p.id, p.number, p.quote_no, p.total, p.status, p.lead_id, p.created_at FROM proposals p JOIN leads l ON l.id=p.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE p.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY p.created_at DESC LIMIT 12").all(ws, nm) as any[];
+  const proposals = db.prepare(`SELECT p.id, p.number, p.quote_no, p.total, p.status, p.lead_id, p.created_at FROM proposals p JOIN leads l ON l.id=p.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE p.workspace_id=? AND LOWER(c.name) IN (${inNames}) ORDER BY p.created_at DESC LIMIT 12`).all(ws, ...names) as any[];
   const entityIds = [...leads.map(l => l.id), ...jobs.map(j => j.id)];
   let notes: any[] = [];
   if (entityIds.length) {
@@ -723,4 +726,39 @@ export function complianceLinks(ws: string): any[] {
     const v = ob ? obligationView2(ob, new Date().toISOString().slice(0, 10)) : null;
     return { id: l.id, stage, stored_stage: l.stage, obligation_id: l.obligation_id, name: v?.name, client_name: v?.client_name, facility_name: v?.facility_name, facility_id: l.facility_id, tank_label: v?.tank_label, component_label: v?.component_label, obligation_status: v?.status, proposal_number: proposal?.number, proposal_status: proposal?.status, lead_id: l.lead_id, job_id: job?.id || l.job_id, project_no: job?.project_no, job_stage: job?.stage, created_at: l.created_at };
   });
+}
+
+// ---------- v149: facility client history — a facility is the durable record;
+// clients hold it for a period. Transfers close one assignment and open the
+// next; tanks, obligations, events and the diagram never move or split. ------
+try { db.exec("CREATE TABLE IF NOT EXISTS cmp_facility_clients (id TEXT PRIMARY KEY, workspace_id TEXT, facility_id TEXT, client_id TEXT, from_date TEXT, to_date TEXT, note TEXT, created_by TEXT, created_at TEXT)"); } catch { /* exists */ }
+try {
+  const rows = db.prepare("SELECT f.id, f.workspace_id, f.client_id, f.created_at FROM cmp_facilities f WHERE NOT EXISTS (SELECT 1 FROM cmp_facility_clients h WHERE h.facility_id=f.id)").all() as any[];
+  for (const f of rows) db.prepare("INSERT INTO cmp_facility_clients (id,workspace_id,facility_id,client_id,from_date,to_date,note,created_at) VALUES (?,?,?,?,?,NULL,'',?)").run(uid("cfc"), f.workspace_id, f.id, f.client_id, String(f.created_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10), now());
+} catch { /* backfill best-effort */ }
+export function facilityClientHistory(ws: string, facId: string): any[] {
+  // Facilities created before v149 (or by importers/seeds that insert directly)
+  // get their opening history row on first read — the record starts with whoever
+  // currently holds the facility, from the day the facility was created.
+  const n = db.prepare("SELECT COUNT(*) c FROM cmp_facility_clients WHERE facility_id=?").get(facId) as any;
+  if (!n.c) {
+    const fac = db.prepare("SELECT * FROM cmp_facilities WHERE id=? AND workspace_id=?").get(facId, ws) as any;
+    if (fac) { try { db.prepare("INSERT INTO cmp_facility_clients (id,workspace_id,facility_id,client_id,from_date,to_date,note,created_at) VALUES (?,?,?,?,?,NULL,'',?)").run(uid("cfc"), ws, facId, fac.client_id, String(fac.created_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10), now()); } catch { /* race-safe */ } }
+  }
+  return (db.prepare("SELECT h.*, c.name client_name FROM cmp_facility_clients h LEFT JOIN cmp_clients c ON c.id=h.client_id WHERE h.facility_id=? AND h.workspace_id=? ORDER BY h.from_date DESC, h.created_at DESC").all(facId, ws) as any[]).map(h => ({ ...h, current: !h.to_date }));
+}
+export function transferFacility(ws: string, userId: string, facId: string, newClientId: string, date?: string, note?: string): any {
+  const fac = db.prepare("SELECT * FROM cmp_facilities WHERE id=? AND workspace_id=?").get(facId, ws) as any;
+  if (!fac) return null;
+  const target = db.prepare("SELECT * FROM cmp_clients WHERE id=? AND workspace_id=?").get(newClientId, ws) as any;
+  if (!target) return { error: "client_not_found" };
+  if (fac.client_id === newClientId) return { error: "same_client" };
+  const eff = (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ? date : new Date().toISOString().slice(0, 10);
+  const prev = db.prepare("SELECT * FROM cmp_clients WHERE id=?").get(fac.client_id) as any;
+  const dayBefore = (() => { const d = new Date(eff + "T12:00:00"); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); })();
+  db.prepare("UPDATE cmp_facility_clients SET to_date=? WHERE facility_id=? AND workspace_id=? AND to_date IS NULL").run(dayBefore, facId, ws);
+  db.prepare("INSERT INTO cmp_facility_clients (id,workspace_id,facility_id,client_id,from_date,to_date,note,created_by,created_at) VALUES (?,?,?,?,?,NULL,?,?,?)").run(uid("cfc"), ws, facId, newClientId, eff, String(note || "").slice(0, 500), userId, now());
+  db.prepare("UPDATE cmp_facilities SET client_id=? WHERE id=?").run(newClientId, facId);
+  recordCmpEvent(ws, { facility_id: facId, event_type: "note", event_date: eff, description: `Facility transferred from ${prev?.name || "previous client"} to ${target.name} effective ${eff}.${note ? " " + String(note).slice(0, 300) : ""} The compliance record — tanks, components, due dates and history — continues unchanged under the new client.` }, userId);
+  return { ok: true, facility_id: facId, client_id: newClientId, client_name: target.name, effective: eff };
 }
