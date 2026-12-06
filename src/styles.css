@@ -1572,3 +1572,47 @@ main { padding-bottom: 76px; }
 .dgFileNode { border: 1px solid var(--ds-line); border-left: 4px solid var(--ds-line); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; background: #FBFCFB; }
 .cmpGrid > * { min-width: 0; }
 .dgTankCard, .dgSched, .dgSvgWrap { min-width: 0; }
+
+/* v150: compliance redesign — senior product design layer (Linear/Stripe class) */
+.cxTabs { display: flex; gap: 2px; border-bottom: 1px solid var(--ds-line); margin-top: 16px; overflow-x: auto; scrollbar-width: none; }
+.cxTabs::-webkit-scrollbar { display: none; }
+.cxTab { border: 0; background: none; padding: 9px 13px; font-size: 13.5px; font-weight: 600; color: var(--ds-mut); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; font-family: inherit; }
+.cxTab:hover { color: var(--ds-ink); }
+.cxTab.on { color: #083B25; border-bottom-color: #083B25; }
+.cmpPill { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 650; padding: 3px 9px; border-radius: 99px; white-space: nowrap; line-height: 1.35; }
+.cmpPill i { width: 6px; height: 6px; border-radius: 99px; background: currentColor; display: inline-block; flex-shrink: 0; }
+.cmpPill[data-s="compliant"] { background: #E7F2EB; color: #0B5136; }
+.cmpPill[data-s="due_soon"] { background: #FBF0DC; color: #8A4B08; }
+.cmpPill[data-s="overdue"], .cmpPill[data-s="failed"] { background: #FBE7E7; color: #9B1C1C; }
+.cmpPill[data-s="waived"] { background: #EDF0ED; color: #5B6B62; }
+.cxCard { background: #fff; border: 1px solid var(--ds-line); border-radius: 12px; padding: 16px 18px; }
+.cxCardH { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+.cxCardH .secLabel { margin: 0; }
+.cxRow { padding: 9px 8px; border-bottom: 1px solid var(--ds-line); border-radius: 6px; }
+.cxRow:hover { background: var(--ds-hover); }
+.cxRow:last-child { border-bottom: 0; }
+.cxSev { display: grid; grid-template-columns: 3px 1fr auto; gap: 12px; align-items: center; padding: 10px 8px 10px 0; border-bottom: 1px solid var(--ds-line); border-radius: 6px; }
+.cxSev:last-child { border-bottom: 0; }
+.cxSev:hover { background: var(--ds-hover); }
+.cxSevRail { width: 3px; align-self: stretch; border-radius: 99px; }
+.cxToolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; background: #fff; border: 1px solid var(--ds-line); border-radius: 12px; padding: 10px 12px; }
+.cxRailItem { padding: 10px 12px; border-radius: 10px; cursor: pointer; border: 1px solid transparent; border-bottom: 1px solid var(--ds-line); }
+.cxRailItem:hover { background: var(--ds-hover); }
+.cxRailItem.on { background: #EEF6F0; border-color: var(--ds-line); }
+.cxTable { width: 100%; font-size: 13px; border-collapse: collapse; }
+.cxTable th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ds-mut); font-weight: 700; padding: 9px 10px; border-bottom: 1px solid var(--ds-line); background: #FBFCFB; }
+.cxTable td { padding: 10px; border-bottom: 1px solid var(--ds-line); vertical-align: middle; }
+.cxTable tbody tr:hover td { background: var(--ds-hover); }
+.cxTable tbody tr:last-child td { border-bottom: 0; }
+.cxStatRow { display: flex; flex-wrap: wrap; margin-top: 10px; border-top: 1px solid var(--ds-line); border-bottom: 1px solid var(--ds-line); }
+.cxStat { padding: 10px 20px 10px 0; margin-right: 20px; border-right: 1px solid var(--ds-line); }
+.cxStat:last-child { border-right: 0; margin-right: 0; }
+.cxStat b { font-size: 17px; font-weight: 800; display: block; }
+.cxStat span { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ds-mut); font-weight: 600; }
+.cxMark { border: 1px solid var(--ds-line); background: #fff; border-radius: 99px; padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--ds-mut); font-family: inherit; }
+.cxMark.on-pass { background: #083B25; border-color: #083B25; color: #fff; }
+.cxMark.on-fail { background: #B91C1C; border-color: #B91C1C; color: #fff; }
+.cxMark.on-na { background: #5B6B62; border-color: #5B6B62; color: #fff; }
+.cxEmpty { text-align: center; padding: 28px 16px; color: var(--ds-mut); font-size: 13.5px; }
+.cxKpiLabel { font-size: 11px !important; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+.dgSchedRow, .cxRow, .cxSev { transition: background .12s ease; }
