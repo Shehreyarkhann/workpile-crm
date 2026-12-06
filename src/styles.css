@@ -1689,3 +1689,37 @@ main { padding-bottom: 76px; }
 [data-theme="ops"] .setItem { color:#9DB4A6; }
 [data-theme="ops"] .setItem.on { background:#123524; color:#7BD8A8; }
 [data-theme="stripe"] .setItem.on { background:#EAF1F8; color:#0A2540; }
+
+/* v153: Settings as one unified surface (Meta Accounts Center pattern) —
+   rail inside the card, settings as label/control rows, sticky save bar */
+.setWrap { background:var(--card); border:1px solid var(--ds-line); border-radius:16px; box-shadow:var(--ds-shadow); gap:0; overflow:visible; }
+.setNav { background:#FAFBFA; border-right:1px solid var(--ds-line); border-radius:15px 0 0 15px; padding:14px 10px 18px; top:72px; }
+.setMain { padding:20px 24px 24px; }
+.setMain > .card:first-child { margin-top:0; }
+.setItem { display:flex; align-items:center; gap:9px; }
+.setSearch { display:flex; align-items:center; gap:7px; background:#fff; border:1px solid var(--ds-line); border-radius:9px; padding:0 10px; margin:0 2px 12px; color:var(--ds-faint); }
+.setSearch input { border:0 !important; background:transparent !important; padding:8px 0 !important; font-size:13px; box-shadow:none !important; }
+.setSearch input:focus { outline:none; }
+.setRow { display:flex; gap:24px; padding:13px 0; border-bottom:1px solid var(--ds-line2); align-items:flex-start; }
+.setRow:last-of-type { border-bottom:0; }
+.setRowL { flex:1; min-width:0; padding-top:2px; }
+.setRowL b { font-size:13.5px; font-weight:650; display:block; }
+.setRowL p { color:var(--ds-mut); font-size:12.5px; margin-top:2px; line-height:1.45; }
+.setRowC { width:320px; flex-shrink:0; }
+.setSubH { font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--ds-faint); font-weight:700; margin:22px 0 2px; }
+.setSubH:first-child { margin-top:8px; }
+.setSaveBar { position:sticky; bottom:0; background:rgba(255,255,255,.94); border-top:1px solid var(--ds-line); padding:12px 0 2px; margin-top:8px; display:flex; justify-content:flex-end; }
+@media (max-width: 900px) {
+  .setNav { border-right:0; border-bottom:1px solid var(--ds-line); border-radius:15px 15px 0 0; padding:12px 10px; }
+  .setNav > div:not(.setSearch) { display:contents; }
+  .setSearch { flex:1 1 100%; margin:0 0 10px; }
+  .setMain { padding:16px; }
+  .setRow { flex-direction:column; gap:8px; }
+  .setRowC { width:100%; }
+}
+[data-theme="ops"] .setWrap { background:#0E1511; }
+[data-theme="ops"] .setNav { background:#0C120E; }
+[data-theme="ops"] .setSearch { background:#0D1410; }
+[data-theme="ops"] .setSaveBar { background:rgba(14,21,17,.94); }
+[data-theme="stripe"] .setNav { background:#F8FAFC; }
+@media (max-width: 900px) { .setSearch { display:none; } }

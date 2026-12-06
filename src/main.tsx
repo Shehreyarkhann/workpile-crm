@@ -1697,6 +1697,10 @@ function DeliverabilityPanel() {
   </div>);
 }
 
+function SetRow({ label, desc, children }: any) {
+  return (<div className="setRow"><div className="setRowL"><b>{label}</b>{desc && <p>{desc}</p>}</div><div className="setRowC">{children}</div></div>);
+}
+
 function ThemePicker({ theme, setTheme }: any) {
   const THEMES: [string, string, string, any][] = [
     ["light", "Workpile Light", "The default design — clean, monochrome, Pine Deep accent.", { bg: "#F7F8F6", card: "#FFFFFF", line: "#E3EAE4", ink: "#101613", accent: "#0E5C3A", foot: "#FFFFFF", fInk: "#101613", fMut: "#5B6B62" }],
@@ -1732,7 +1736,7 @@ function Settings({ users, setUsers, priceBook, setPriceBook, onJump, me, theme,
   const [tab, setTab] = useState(() => (me?.permissions && !me.permissions.can_settings && !me.permissions.can_manage_team) ? "appearance" : "workspace");
   const [s, setS] = useState<any>(null); const [msg, setMsg] = useState("");
   const [tpls, setTpls] = useState<any[]>([]); const [svcs, setSvcs] = useState<any[]>([]);
-  const [keys, setKeys] = useState<any[]>([]); const [newKey, setNewKey] = useState(""); const [hooks, setHooks] = useState<any[]>([]); const [flags, setFlags] = useState<any>({}); const [oauth, setOauth] = useState<any>(null); const [catalog, setCatalog] = useState<any[]>([]); const [cfg, setCfg] = useState<string | null>(null); const [cfgMsg, setCfgMsg] = useState(""); const [syncRange, setSyncRange] = useState("30");
+  const [keys, setKeys] = useState<any[]>([]); const [newKey, setNewKey] = useState(""); const [hooks, setHooks] = useState<any[]>([]); const [flags, setFlags] = useState<any>({}); const [oauth, setOauth] = useState<any>(null); const [catalog, setCatalog] = useState<any[]>([]); const [cfg, setCfg] = useState<string | null>(null); const [cfgMsg, setCfgMsg] = useState(""); const [syncRange, setSyncRange] = useState("30"); const [sq, setSq] = useState("");
   useEffect(() => { api("/api/integrations").then(r => setCatalog(r.integrations)).catch(() => {}); }, []);
   const [nb, setNb] = useState<any>({ name: "", unit: "job", standard_price: "", floor_price: "", cost: "" });
   const [pb, setPb] = useState<any[]>([]); useEffect(() => { setPb(priceBook); }, [priceBook]);
@@ -1747,42 +1751,50 @@ function Settings({ users, setUsers, priceBook, setPriceBook, onJump, me, theme,
   return (<div><h2 className="pt">Settings</h2><p className="sub">Workspace, team, billing and integrations.</p>
     <div className="setWrap">
       <nav className="setNav">
-        <div className="setGrp">Personal</div>
-        <N id="appearance">Appearance</N>
-        {(canSettings || me?.permissions?.can_billing) && <div className="setGrp">Workspace</div>}
-        {canSettings && <N id="workspace">Workspace</N>}
-        {me?.permissions?.can_billing && <N id="billing">Billing</N>}
-        {(canTeam || canSettings) && <div className="setGrp">Team</div>}
-        {canTeam && <N id="team">Team</N>}
-        {canTeam && <N id="access">Access & Roles</N>}
-        {canSettings && <N id="workers">Workers</N>}
-        {canSettings && <><div className="setGrp">Catalog</div><N id="pricebook">Price Book</N><N id="templates">Templates</N><N id="services">Services</N><N id="cfields">Custom Fields</N></>}
-        {canSettings && <><div className="setGrp">Automation</div><N id="rules">Inbox Rules</N><N id="assign">Assignment</N><N id="rates">Labor & Rates</N></>}
-        {canSettings && <><div className="setGrp">System</div><N id="integrations">Integrations</N></>}
+        <div className="setSearch"><Ico n="search" s={14} /><input placeholder="Search settings" value={sq} onChange={e => setSq(e.target.value)} /></div>
+        {([
+          ["Personal", [["appearance", "Appearance", "sun", true]]],
+          ["Workspace", [["workspace", "Workspace", "home", canSettings], ["billing", "Billing", "file", !!me?.permissions?.can_billing]]],
+          ["Team", [["team", "Team", "users", canTeam], ["access", "Access & Roles", "shield", canTeam], ["workers", "Workers", "briefcase", canSettings]]],
+          ["Catalog", [["pricebook", "Price Book", "book", canSettings], ["templates", "Templates", "layers", canSettings], ["services", "Services", "sliders", canSettings], ["cfields", "Custom Fields", "pen", canSettings]]],
+          ["Automation", [["rules", "Inbox Rules", "chat", canSettings], ["assign", "Assignment", "target", canSettings], ["rates", "Labor & Rates", "clock", canSettings]]],
+          ["System", [["integrations", "Integrations", "cpu", canSettings]]],
+        ] as [string, [string, string, string, boolean][]][]).map(([g, items]) => {
+          const vis = items.filter(([, label, , ok]) => ok && (!sq.trim() || label.toLowerCase().includes(sq.trim().toLowerCase())));
+          if (!vis.length) return null;
+          return (<div key={g}><div className="setGrp">{g}</div>{vis.map(([id, label, icon]) => <button key={id} className={"setItem" + (tab === id ? " on" : "")} onClick={() => setTab(id)}><Ico n={icon} s={15} />{label}</button>)}</div>);
+        })}
       </nav>
       <div className="setMain">
     {msg && <div className="ok">{msg}</div>}
     {tab === "appearance" && <ThemePicker theme={theme} setTheme={setTheme} />}
     {tab === "billing" && <Billing />}
     {!canSettings && !canTeam && tab !== "appearance" && <div className="card">Your access doesn't include settings or team management. Ask an owner or admin if you need something changed.</div>}
-    {tab === "workspace" && canSettings && s && <div className="card"><div className="formgrid">
-      <div><label className="f">Business name</label><input value={s.workspace.name || ""} onChange={e => setS({ ...s, workspace: { ...s.workspace, name: e.target.value } })} /></div>
-      <div><label className="f">Vertical</label><input value={s.workspace.vertical || ""} onChange={e => setS({ ...s, workspace: { ...s.workspace, vertical: e.target.value } })} /></div>
-      <div><label className="f">Timezone</label><input value={s.workspace.timezone || ""} onChange={e => setS({ ...s, workspace: { ...s.workspace, timezone: e.target.value } })} /></div>
-      <div><label className="f">Margin visibility</label><select value={s.workspace.margin_public ? "all" : "money"} onChange={e => setS({ ...s, workspace: { ...s.workspace, margin_public: e.target.value === "all" ? 1 : 0 } })}><option value="money">Money roles only (default)</option><option value="all">Everyone</option></select></div>
-      <div><label className="f">Inspection reviews</label><select value={s.workspace.insp_sod ? "distinct" : "same"} onChange={e => setS({ ...s, workspace: { ...s.workspace, insp_sod: e.target.value === "distinct" ? 1 : 0 } })}><option value="same">Reviewer may be the inspector</option><option value="distinct">Reviewer must differ from the inspector</option></select></div>
-      <div><label className="f">Navigation layout</label><select value={s.workspace.nav_layout || "sidebar"} onChange={e => setS({ ...s, workspace: { ...s.workspace, nav_layout: e.target.value } })}><option value="sidebar">Sidebar (left)</option><option value="topbar">Top bar — fixed, category dropdowns</option></select></div>
-      <div><label className="f">Deposit % on signed proposals</label><input type="number" value={s.workspace.deposit_pct ?? 25} onChange={e => setS({ ...s, workspace: { ...s.workspace, deposit_pct: Number(e.target.value) } })} /></div>
-      <div><label className="f">Autonomy level (1 draft-only · 2 bulk-approve · 3 scoped auto)</label><select value={s.workspace.autonomy_level ?? 1} onChange={e => setS({ ...s, workspace: { ...s.workspace, autonomy_level: Number(e.target.value) } })}><option value={1}>1 — draft only</option><option value={2}>2 — bulk approve</option><option value={3}>3 — scoped auto-approval</option></select></div>
-      <div><label className="f">Proposal approval policy</label><select value={s.workspace.approval_policy || "always"} onChange={e => setS({ ...s, workspace: { ...s.workspace, approval_policy: e.target.value } })}><option value="off">Off — send freely, no approvals</option><option value="amount">By amount — approve only above the threshold</option><option value="always">Always — every proposal needs approval before sending</option></select></div>
-      <div><label className="f">Approval threshold ($)</label><input type="number" value={s.workspace.approval_threshold ?? 25000} onChange={e => setS({ ...s, workspace: { ...s.workspace, approval_threshold: Number(e.target.value) } })} /></div>
-      <div><label className="f">Counts</label><p className="muted">{num(s.counts.leads)} leads · {num(s.counts.users)} users · {num(s.counts.price_items)} price items</p></div>
-      <div><label className="f">Lead source API URL (for Sync)</label><input value={s.workspace.source_api_url || ""} placeholder="Leave blank to use the built-in demo source" onChange={e => setS({ ...s, workspace: { ...s.workspace, source_api_url: e.target.value } })} /></div>
-      <div><label className="f">Sender name (outgoing email)</label><input value={s.workspace.from_name || ""} placeholder="Your business name" onChange={e => setS({ ...s, workspace: { ...s.workspace, from_name: e.target.value } })} /></div>
-      <div><label className="f">Sender email (outgoing email)</label><input value={s.workspace.from_email || ""} placeholder="you@yourbusiness.com" onChange={e => setS({ ...s, workspace: { ...s.workspace, from_email: e.target.value } })} /></div>
-      <div><label className="f">Slack webhook URL (new-lead + approval alerts)</label><input value={s.workspace.slack_webhook_url || ""} placeholder="https://hooks.slack.com/services/…" onChange={e => setS({ ...s, workspace: { ...s.workspace, slack_webhook_url: e.target.value } })} /></div>
-      <div><label className="f">Lead source API key (if required)</label><input value={s.workspace.source_api_key || ""} placeholder="Bearer key for your source system" onChange={e => setS({ ...s, workspace: { ...s.workspace, source_api_key: e.target.value } })} /></div>
-    </div><button className="btn" style={{ marginTop: 14 }} onClick={async () => { await api("/api/settings", { method: "PATCH", body: s.workspace }); if ((s.workspace.nav_layout || "sidebar") !== ((me as any)?.nav_layout || "sidebar")) { setMsg("Navigation layout saved — reloading…"); setTimeout(() => location.reload(), 500); } else setMsg("Workspace settings saved ✓"); }}>Save workspace</button><MfaCard /><WorkspaceDataCard /></div>}
+    {tab === "workspace" && canSettings && s && <div>
+      <div style={{ padding: "0 2px 6px" }}>
+        <div className="setSubH">Business profile</div>
+        <SetRow label="Business name" desc="Shown on proposals, invoices and the client portal."><input value={s.workspace.name || ""} onChange={e => setS({ ...s, workspace: { ...s.workspace, name: e.target.value } })} /></SetRow>
+        <SetRow label="Vertical" desc="Your trade — tunes templates, services and compliance packs."><input value={s.workspace.vertical || ""} onChange={e => setS({ ...s, workspace: { ...s.workspace, vertical: e.target.value } })} /></SetRow>
+        <SetRow label="Timezone" desc="Dates, reminders and reports all use this timezone."><input value={s.workspace.timezone || ""} onChange={e => setS({ ...s, workspace: { ...s.workspace, timezone: e.target.value } })} /></SetRow>
+        <div className="setSubH">Preferences</div>
+        <SetRow label="Margin visibility" desc="Who can see margin and projected margin on jobs."><select value={s.workspace.margin_public ? "all" : "money"} onChange={e => setS({ ...s, workspace: { ...s.workspace, margin_public: e.target.value === "all" ? 1 : 0 } })}><option value="money">Money roles only (default)</option><option value="all">Everyone</option></select></SetRow>
+        <SetRow label="Inspection reviews" desc="Separation of duties for inspection sign-off."><select value={s.workspace.insp_sod ? "distinct" : "same"} onChange={e => setS({ ...s, workspace: { ...s.workspace, insp_sod: e.target.value === "distinct" ? 1 : 0 } })}><option value="same">Reviewer may be the inspector</option><option value="distinct">Reviewer must differ from the inspector</option></select></SetRow>
+        <SetRow label="Navigation layout" desc="Sidebar on the left, or a top bar with category menus."><select value={s.workspace.nav_layout || "sidebar"} onChange={e => setS({ ...s, workspace: { ...s.workspace, nav_layout: e.target.value } })}><option value="sidebar">Sidebar (left)</option><option value="topbar">Top bar — fixed, category dropdowns</option></select></SetRow>
+        <SetRow label="Deposit on signed proposals" desc="Default deposit percentage collected when a proposal is signed."><input type="number" value={s.workspace.deposit_pct ?? 25} onChange={e => setS({ ...s, workspace: { ...s.workspace, deposit_pct: Number(e.target.value) } })} /></SetRow>
+        <div className="setSubH">Automation &amp; approvals</div>
+        <SetRow label="Autonomy level" desc="1 — draft only · 2 — bulk approve · 3 — scoped auto-approval."><select value={s.workspace.autonomy_level ?? 1} onChange={e => setS({ ...s, workspace: { ...s.workspace, autonomy_level: Number(e.target.value) } })}><option value={1}>1 — draft only</option><option value={2}>2 — bulk approve</option><option value={3}>3 — scoped auto-approval</option></select></SetRow>
+        <SetRow label="Proposal approval policy" desc="When a proposal needs a human approval before it can be sent."><select value={s.workspace.approval_policy || "always"} onChange={e => setS({ ...s, workspace: { ...s.workspace, approval_policy: e.target.value } })}><option value="off">Off — send freely, no approvals</option><option value="amount">By amount — approve only above the threshold</option><option value="always">Always — every proposal needs approval before sending</option></select></SetRow>
+        <SetRow label="Approval threshold ($)" desc="Used when the approval policy is set to by amount."><input type="number" value={s.workspace.approval_threshold ?? 25000} onChange={e => setS({ ...s, workspace: { ...s.workspace, approval_threshold: Number(e.target.value) } })} /></SetRow>
+        <div className="setSubH">Sending &amp; sync</div>
+        <SetRow label="Sender name" desc="The name outgoing email is sent from."><input value={s.workspace.from_name || ""} placeholder="Your business name" onChange={e => setS({ ...s, workspace: { ...s.workspace, from_name: e.target.value } })} /></SetRow>
+        <SetRow label="Sender email" desc="The address outgoing email is sent from."><input value={s.workspace.from_email || ""} placeholder="you@yourbusiness.com" onChange={e => setS({ ...s, workspace: { ...s.workspace, from_email: e.target.value } })} /></SetRow>
+        <SetRow label="Slack webhook" desc="New-lead and approval alerts post to this channel."><input value={s.workspace.slack_webhook_url || ""} placeholder="https://hooks.slack.com/services/…" onChange={e => setS({ ...s, workspace: { ...s.workspace, slack_webhook_url: e.target.value } })} /></SetRow>
+        <SetRow label="Lead source API URL" desc="For Sync. Leave blank to use the built-in demo source."><input value={s.workspace.source_api_url || ""} placeholder="Leave blank to use the built-in demo source" onChange={e => setS({ ...s, workspace: { ...s.workspace, source_api_url: e.target.value } })} /></SetRow>
+        <SetRow label="Lead source API key" desc="Sent as a Bearer token to your source system, if it requires one."><input value={s.workspace.source_api_key || ""} placeholder="Bearer token for your source system" onChange={e => setS({ ...s, workspace: { ...s.workspace, source_api_key: e.target.value } })} /></SetRow>
+        <SetRow label="Counts" desc="What's in this workspace right now."><span className="muted" style={{ fontSize: 13.5 }}>{num(s.counts.leads)} leads · {num(s.counts.users)} users · {num(s.counts.price_items)} price items</span></SetRow>
+        <div className="setSaveBar"><button className="btn" onClick={async () => { await api("/api/settings", { method: "PATCH", body: s.workspace }); if ((s.workspace.nav_layout || "sidebar") !== ((me as any)?.nav_layout || "sidebar")) { setMsg("Navigation layout saved — reloading…"); setTimeout(() => location.reload(), 500); } else setMsg("Workspace settings saved ✓"); }}>Save workspace</button></div>
+      </div>
+      <MfaCard /><WorkspaceDataCard /></div>}
     {tab === "workspace" && canSettings && s && <FollowupSettings key={s.workspace.id} ws={s.workspace} />}
     {tab === "workspace" && <div className="card"><h3 style={{ marginTop: 0 }}>Help & shortcuts</h3><p className="muted" style={{ margin: "4px 0" }}>⌘K — jump anywhere · J/K — move in the Work Queue · Enter — open · The free Backlog Audit lives at <a href="/audit" target="_blank" rel="noreferrer">/audit</a> (share it with prospects). Support: reply to any Workpile email or write to the workspace owner. Every number in this app traces to a record — click through instead of screenshotting.</p></div>}
     {tab === "workspace" && canSettings && s && <BookingSettings key={"bk" + s.workspace.id} ws={s.workspace} />}
