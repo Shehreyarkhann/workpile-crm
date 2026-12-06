@@ -1770,3 +1770,11 @@ aside .sideFoot { border-top-color:var(--ds-line); }
   .topActs .btn { flex:1; }
   .topbar .search { flex:1 1 auto; min-width:0; }
 }
+
+/* v155: sidebar header — identity is a row, not a box; the workspace
+   switcher is a quiet menu row with a custom chevron */
+.profileCard { background:transparent; border-color:transparent; border-radius:10px; padding:8px 10px; margin:2px 0 6px; box-sizing:border-box; max-width:100%; }
+.profileCard:hover { background:var(--ds-hover); }
+.wsSwitch { appearance:none; -webkit-appearance:none; height:37px; border:1px solid var(--ds-line); border-radius:10px; background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235B6B62' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat right 11px center; font-size:13px; font-weight:600; padding:0 30px 0 11px; color:var(--ds-ink); box-sizing:border-box; max-width:100%; cursor:pointer; }
+.wsSwitch:hover { border-color:#CBD8CE; }
+[data-theme="ops"] .wsSwitch { background-color:#0E1511; color:var(--ds-ink); }
