@@ -138,6 +138,7 @@ export function initSchema() {
     "UPDATE workspaces SET agent_level=4 WHERE agent_level IS NULL AND followup_enabled=1 AND (auto_score=1 OR auto_assign=1 OR auto_dedupe=1 OR auto_reactivate=1)",
     "ALTER TABLE sessions ADD COLUMN impersonated_by TEXT",
     "ALTER TABLE sessions ADD COLUMN impersonation_expires_at TEXT",
+    "ALTER TABLE sessions ADD COLUMN last_seen_at TEXT",
     "ALTER TABLE timesheets ADD COLUMN reviewed_by TEXT",
     "ALTER TABLE timesheets ADD COLUMN reviewed_at TEXT",
     "ALTER TABLE timesheets ADD COLUMN approved_by TEXT",

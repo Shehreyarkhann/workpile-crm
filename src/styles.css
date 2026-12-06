@@ -1616,3 +1616,56 @@ main { padding-bottom: 76px; }
 .cxEmpty { text-align: center; padding: 28px 16px; color: var(--ds-mut); font-size: 13.5px; }
 .cxKpiLabel { font-size: 11px !important; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
 .dgSchedRow, .cxRow, .cxSev { transition: background .12s ease; }
+
+/* v151: user themes — applied ONLY inside the signed-in app (the theme
+   attribute is forced to "light" whenever nobody is signed in, so the public
+   website and sign-in screens always use the default design). */
+/* ---- Theme 2 · Stripe Light ---- */
+[data-theme="stripe"] { --ds-line:#E3E8EE; --ds-line2:#EDF1F6; --ds-hover:#F0F4F9; --ds-shadow:0 1px 3px rgba(16,24,40,.06), 0 10px 30px rgba(16,24,40,.05); --line:#E3E8EE; --bg:#F6F9FC; --shadow:0 1px 3px rgba(16,24,40,.06), 0 10px 30px rgba(16,24,40,.05); }
+[data-theme="stripe"] body { background:#F6F9FC; }
+[data-theme="stripe"] .card, [data-theme="stripe"] .cxCard { border-radius:16px; border-color:#E3E8EE; }
+[data-theme="stripe"] .cxTabs { border-bottom:0; gap:6px; }
+[data-theme="stripe"] .cxTab { border-bottom:0; border-radius:99px; margin-bottom:0; padding:8px 15px; }
+[data-theme="stripe"] .cxTab.on { background:#0A2540; color:#fff; }
+[data-theme="stripe"] .chip { border-radius:99px; }
+[data-theme="stripe"] .cmpKpis { border-top:0 !important; border-bottom:0 !important; gap:10px; }
+[data-theme="stripe"] .cmpKpis > div { background:#fff; border:1px solid #E3E8EE !important; border-radius:14px; padding:12px 16px !important; margin-right:0 !important; box-shadow:0 1px 3px rgba(16,24,40,.05); flex:1; }
+[data-theme="stripe"] .topnav { box-shadow:0 1px 0 rgba(16,24,40,.03); }
+[data-theme="stripe"] .btn { border-radius:9px; }
+/* ---- Theme 3 · Ops Command ---- */
+[data-theme="ops"] { --ink:#D7E4DC; --mut:#7D9284; --line:#1D2B23; --bg:#0A0F0D; --card:#0E1511; --brand:#1F9D55; --brand2:#25B866; --shadow:0 1px 3px rgba(0,0,0,.5); --ds-line:#1D2B23; --ds-line2:#16211A; --ds-ink:#D7E4DC; --ds-mut:#7D9284; --ds-faint:#5B7263; --ds-pine:#2ECC71; --ds-deep:#0E1511; --ds-hover:#12211A; --ds-shadow:0 1px 3px rgba(0,0,0,.5); color-scheme:dark; }
+[data-theme="ops"] body { background-color:#0A0F0D; background-image:linear-gradient(rgba(46,204,113,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(46,204,113,.05) 1px, transparent 1px); background-size:34px 34px; color:var(--ink); }
+[data-theme="ops"] aside { background:#0C120E; color:#B9CFC0; border-right-color:#1D2B23; }
+[data-theme="ops"] aside .logo { color:#EAF5EE; }
+[data-theme="ops"] aside button { color:#9DB4A6; }
+[data-theme="ops"] aside button:hover { background:#12211A; }
+[data-theme="ops"] aside button.on { background:#123524; color:#7BD8A8; }
+[data-theme="ops"] aside .who { color:#5B7263; }
+[data-theme="ops"] .wsSwitch { background:#0E1511; color:var(--ink); border-color:#24382C; }
+[data-theme="ops"] aside .collapseBtn { background:#0E1511; color:#9DB4A6; border-color:#24382C; }
+[data-theme="ops"] .topnav { background:#0C120E; border-bottom-color:#1D2B23; color:var(--ink); }
+[data-theme="ops"] .card, [data-theme="ops"] .cxCard { background:#0E1511; border-color:#1D2B23; border-radius:6px; }
+[data-theme="ops"] .cx-sheet, [data-theme="ops"] .bellPanel, [data-theme="ops"] .palette, [data-theme="ops"] .modalCard { background:#0E1511; color:var(--ink); border-color:#24382C; }
+[data-theme="ops"] input, [data-theme="ops"] select, [data-theme="ops"] textarea { background:#0D1410; color:#D7E4DC; border-color:#24382C; }
+[data-theme="ops"] input::placeholder, [data-theme="ops"] textarea::placeholder { color:#5B7263; }
+[data-theme="ops"] .btn.ghost { background:transparent; color:#D7E4DC; border:1px solid #24382C; }
+[data-theme="ops"] .chip { background:#101A14; color:#D7E4DC; border-color:#24382C; }
+[data-theme="ops"] .chip.on { background:#123524; color:#7BD8A8; border-color:#1F9D55; }
+[data-theme="ops"] .cxTab { color:#7D9284; }
+[data-theme="ops"] .cxTab.on { color:#2ECC71; border-bottom-color:#2ECC71; }
+[data-theme="ops"] .cxTable th { background:#0D1410; }
+[data-theme="ops"] .cmpPill[data-s="compliant"] { background:rgba(46,204,113,.15); color:#7BD8A8; }
+[data-theme="ops"] .cmpPill[data-s="due_soon"] { background:rgba(232,163,61,.15); color:#EFB45F; }
+[data-theme="ops"] .cmpPill[data-s="overdue"], [data-theme="ops"] .cmpPill[data-s="failed"] { background:rgba(255,92,92,.15); color:#FF9B9B; }
+[data-theme="ops"] .cmpPill[data-s="waived"] { background:rgba(255,255,255,.08); color:#93A89A; }
+[data-theme="ops"] .secLabel, [data-theme="ops"] .kpiL, [data-theme="ops"] .cxKpiLabel { font-family:ui-monospace, "JetBrains Mono", Menlo, monospace; }
+[data-theme="ops"] .ok { background:#0F2E1C; color:#BBF7D0; }
+[data-theme="ops"] .err { background:#3A1414; color:#FCA5A5; }
+[data-theme="ops"] .dgTank { background:#F7F8F6; color:#101613; }
+[data-theme="ops"] .cxRailItem.on { background:#123524; }
+[data-theme="ops"] .tabs button { color:#9DB4A6; }
+[data-theme="ops"] .tabs button.on { color:#2ECC71; }
+[data-theme="ops"] .verifyBar { background:#2E2A0F; color:#FDE68A; border-color:#57500F; }
+[data-theme="ops"] .trialStrip { background:#2E2A0F !important; color:#FDE68A !important; border-bottom-color:#57500F !important; }
+[data-theme="ops"] .topbar input[type=search] { background:#0D1410; color:#D7E4DC; border-color:#24382C; }
+[data-theme="stripe"] .verifyBar { border-radius:12px; }

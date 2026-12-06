@@ -24,7 +24,12 @@ export const publishTopics = (path: string) => {
 export const api = async (path: string, opts: any = {}) => {
   const r = await fetch(path, { method: opts.method || "GET", headers: { "Content-Type": "application/json" }, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error?.code || j.error?.message || `HTTP ${r.status}`);
+  if (!r.ok) {
+    // v151: the server ended this session for 8h inactivity — land on the
+    // sign-in screen with an explanation instead of failing silently.
+    if (j.error?.code === "idle_timeout" && !path.startsWith("/api/auth/")) { try { sessionStorage.setItem("wp_idle_out", "1"); } catch {} location.reload(); }
+    throw new Error(j.error?.code || j.error?.message || `HTTP ${r.status}`);
+  }
   const method = (opts.method || "GET").toUpperCase();
   if (method !== "GET" && !path.startsWith("/api/home/layout") && !path.startsWith("/api/auth/")) publishTopics(path);
   return j;
@@ -1692,10 +1697,39 @@ function DeliverabilityPanel() {
   </div>);
 }
 
-function Settings({ users, setUsers, priceBook, setPriceBook, onJump, me }: any) {
+function ThemePicker({ theme, setTheme }: any) {
+  const THEMES: [string, string, string, any][] = [
+    ["light", "Workpile Light", "The default design — clean, monochrome, Pine Deep accent.", { bg: "#F7F8F6", card: "#FFFFFF", line: "#E3EAE4", ink: "#101613", accent: "#0E5C3A", foot: "#FFFFFF", fInk: "#101613", fMut: "#5B6B62" }],
+    ["stripe", "Stripe Light", "Theme 2 — airy light gray canvas, floating cards with soft shadows, pill tabs. Calm and corporate.", { bg: "#F6F9FC", card: "#FFFFFF", line: "#E3E8EE", ink: "#0A2540", accent: "#0E5C3A", foot: "#FFFFFF", fInk: "#101613", fMut: "#5B6B62" }],
+    ["ops", "Ops Command", "Theme 3 — dark operations console, mono labels, glowing status lights. Built for the ops room.", { bg: "#0A0F0D", card: "#0E1511", line: "#1D2B23", ink: "#D7E4DC", accent: "#2ECC71", foot: "#0E1511", fInk: "#D7E4DC", fMut: "#7D9284" }],
+    ["dark", "Dark", "Deep-navy dark mode for the whole workspace.", { bg: "#0B1220", card: "#111C2E", line: "#263449", ink: "#E2E8F0", accent: "#22C55E", foot: "#111C2E", fInk: "#E2E8F0", fMut: "#94A3B8" }],
+  ];
+  return (<div className="card"><h3 style={{ marginTop: 0 }}>Theme</h3>
+    <p className="muted" style={{ margin: "2px 0 14px", fontSize: 13 }}>Your theme is personal — it applies to the app while you're signed in, on this device. The public website always uses the default design.</p>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(210px,1fr))", gap: 12 }}>
+      {THEMES.map(([key, name, desc, pv]: any) => <button key={key} onClick={() => setTheme(key)} style={{ textAlign: "left", cursor: "pointer", padding: 0, borderRadius: 14, overflow: "hidden", border: theme === key ? "2px solid #0E5C3A" : "1px solid var(--ds-line)", background: pv.bg }}>
+        <span style={{ display: "block", padding: "12px 12px 10px", background: pv.bg }}>
+          <span style={{ display: "block", background: pv.card, border: `1px solid ${pv.line}`, borderRadius: 8, padding: "8px 10px" }}>
+            <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><span style={{ fontSize: 11, fontWeight: 800, color: pv.ink }}>Dashboard</span><span style={{ width: 8, height: 8, borderRadius: 99, background: pv.accent, display: "inline-block" }} /></span>
+            <span style={{ display: "block", height: 5, borderRadius: 99, background: pv.line, marginTop: 8 }} />
+            <span style={{ display: "block", height: 5, width: "62%", borderRadius: 99, background: pv.line, marginTop: 5 }} />
+            <span style={{ display: "inline-block", marginTop: 9, background: pv.accent, color: "#fff", fontSize: 10, fontWeight: 700, padding: "3px 9px", borderRadius: 99 }}>Button</span>
+          </span>
+        </span>
+        <span style={{ display: "block", padding: "10px 12px 12px", background: pv.foot }}>
+          <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><b style={{ fontSize: 13.5, color: pv.fInk }}>{name}</b>{theme === key && <span style={{ fontSize: 10.5, fontWeight: 800, color: pv.accent, textTransform: "uppercase", letterSpacing: ".05em" }}>Active</span>}</span>
+          <span style={{ display: "block", fontSize: 12, color: pv.fMut, marginTop: 3, lineHeight: 1.45 }}>{desc}</span>
+        </span>
+      </button>)}
+    </div>
+    <p className="muted" style={{ fontSize: 12.5, marginTop: 14 }}>For security, you're signed out automatically after 8 hours without activity.</p>
+  </div>);
+}
+
+function Settings({ users, setUsers, priceBook, setPriceBook, onJump, me, theme, setTheme }: any) {
   const myPerms = me?.permissions; const canSettings = !myPerms || myPerms.can_settings; const canTeam = !myPerms || myPerms.can_manage_team;
   const [accessFor, setAccessFor] = useState<any>(null);
-  const [tab, setTab] = useState("workspace");
+  const [tab, setTab] = useState(() => (me?.permissions && !me.permissions.can_settings && !me.permissions.can_manage_team) ? "appearance" : "workspace");
   const [s, setS] = useState<any>(null); const [msg, setMsg] = useState("");
   const [tpls, setTpls] = useState<any[]>([]); const [svcs, setSvcs] = useState<any[]>([]);
   const [keys, setKeys] = useState<any[]>([]); const [newKey, setNewKey] = useState(""); const [hooks, setHooks] = useState<any[]>([]); const [flags, setFlags] = useState<any>({}); const [oauth, setOauth] = useState<any>(null); const [catalog, setCatalog] = useState<any[]>([]); const [cfg, setCfg] = useState<string | null>(null); const [cfgMsg, setCfgMsg] = useState(""); const [syncRange, setSyncRange] = useState("30");
@@ -1711,9 +1745,10 @@ function Settings({ users, setUsers, priceBook, setPriceBook, onJump, me }: any)
   const T = ({ id, children }: any) => <button className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{children}</button>;
   return (<div><h2 className="pt">Settings</h2><p className="sub">Workspace, team, billing and integrations.</p>
     {msg && <div className="ok">{msg}</div>}
-    <div className="tabs">{canSettings && <><T id="workspace">Workspace</T><T id="pricebook">Price Book</T><T id="templates">Templates</T><T id="services">Services</T></>}{canTeam && <T id="team">Team</T>}{canTeam && <T id="access">Access & Roles</T>}{canSettings && <T id="workers">Workers</T>}{canSettings && <T id="rates">Labor & Rates</T>}{canSettings && <T id="rules">Inbox Rules</T>}{canSettings && <T id="cfields">Custom Fields</T>}{canSettings && <T id="assign">Assignment</T>}{canSettings && <T id="integrations">Integrations</T>}{me?.permissions?.can_billing && <T id="billing">Billing</T>}</div>
+    <div className="tabs"><T id="appearance">Appearance</T>{canSettings && <><T id="workspace">Workspace</T><T id="pricebook">Price Book</T><T id="templates">Templates</T><T id="services">Services</T></>}{canTeam && <T id="team">Team</T>}{canTeam && <T id="access">Access & Roles</T>}{canSettings && <T id="workers">Workers</T>}{canSettings && <T id="rates">Labor & Rates</T>}{canSettings && <T id="rules">Inbox Rules</T>}{canSettings && <T id="cfields">Custom Fields</T>}{canSettings && <T id="assign">Assignment</T>}{canSettings && <T id="integrations">Integrations</T>}{me?.permissions?.can_billing && <T id="billing">Billing</T>}</div>
+    {tab === "appearance" && <ThemePicker theme={theme} setTheme={setTheme} />}
     {tab === "billing" && <Billing />}
-    {!canSettings && !canTeam && <div className="card">Your access doesn't include settings or team management. Ask an owner or admin if you need something changed.</div>}
+    {!canSettings && !canTeam && tab !== "appearance" && <div className="card">Your access doesn't include settings or team management. Ask an owner or admin if you need something changed.</div>}
     {tab === "workspace" && canSettings && s && <div className="card"><div className="formgrid">
       <div><label className="f">Business name</label><input value={s.workspace.name || ""} onChange={e => setS({ ...s, workspace: { ...s.workspace, name: e.target.value } })} /></div>
       <div><label className="f">Vertical</label><input value={s.workspace.vertical || ""} onChange={e => setS({ ...s, workspace: { ...s.workspace, vertical: e.target.value } })} /></div>
@@ -2735,6 +2770,7 @@ function Landing({ onAuth }: any) {
           {social.microsoft && <a style={{ flex: 1, height: 48, display: "flex", alignItems: "center", justifyContent: "center", gap: 10, background: "#2F2F2F", border: "1px solid #2F2F2F", borderRadius: 10, color: "#fff", fontWeight: 600, fontSize: 14.5, textDecoration: "none", boxSizing: "border-box" }} href="/api/auth/social/microsoft/start"><span style={{ width: 28, height: 28, borderRadius: 7, background: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><svg width="17" height="17" viewBox="0 0 23 23" aria-hidden="true"><path fill="#f35325" d="M1 1h10v10H1z"/><path fill="#81bc06" d="M12 1h10v10H12z"/><path fill="#05a6f0" d="M1 12h10v10H1z"/><path fill="#ffba08" d="M12 12h10v10H12z"/></svg></span>Microsoft</a>}
         </div>
       </>}
+      {typeof sessionStorage !== "undefined" && sessionStorage.getItem("wp_idle_out") && <div style={{ background: "#FBF0DC", border: "1px solid #EAD9B8", color: "#7A4A06", borderRadius: 10, padding: "10px 14px", fontSize: 13, marginTop: 12 }}>You were signed out after 8 hours of inactivity. Sign in again to continue.</div>}
       <p className="a2Switch">{mode === "register" ? <>Already have an account? <a href="#" onClick={e => { e.preventDefault(); setMode("login"); }}>Sign in</a></> : <>Don't have an account? <a href="#" onClick={e => { e.preventDefault(); setMode("register"); }}>Register now</a></>}</p>
       </div></>}
       </div>
@@ -5804,7 +5840,7 @@ const CMP_ST: Record<string, { w: string; c: string }> = { compliant: { w: "Comp
 const cmpD = (d: any) => d ? new Date(String(d).slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
 const CMP_MONEY = (n: number) => "$" + Math.round(n || 0).toLocaleString();
 function CmpChip({ status }: any) { const s = CMP_ST[status] || CMP_ST.compliant; return <span className="cmpPill" data-s={status}><i />{s.w}</span>; }
-function CmpScore({ pct, size }: any) { const r = 25, c = 2 * Math.PI * r, col = pct >= 95 ? "#0E5C3A" : pct >= 80 ? "#B45309" : "#B91C1C"; const sz = size || 60; return (<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><svg width={sz} height={sz} viewBox="0 0 60 60"><circle cx={30} cy={30} r={r} fill="none" stroke="#E3EAE4" strokeWidth={5} /><circle cx={30} cy={30} r={r} fill="none" stroke={col} strokeWidth={5} strokeLinecap="round" strokeDasharray={`${(pct / 100) * c} ${c}`} transform="rotate(-90 30 30)" /><text x={30} y={34.5} textAnchor="middle" fontSize={14} fontWeight={800} fill="#101613">{pct}%</text></svg></span>); }
+function CmpScore({ pct, size }: any) { const r = 25, c = 2 * Math.PI * r, col = pct >= 95 ? "#0E5C3A" : pct >= 80 ? "#B45309" : "#B91C1C"; const sz = size || 60; return (<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><svg width={sz} height={sz} viewBox="0 0 60 60"><circle cx={30} cy={30} r={r} fill="none" stroke="#E3EAE4" strokeWidth={5} /><circle cx={30} cy={30} r={r} fill="none" stroke={col} strokeWidth={5} strokeLinecap="round" strokeDasharray={`${(pct / 100) * c} ${c}`} transform="rotate(-90 30 30)" /><text x={30} y={34.5} textAnchor="middle" fontSize={14} fontWeight={800} style={{ fill: "var(--ds-ink)" }}>{pct}%</text></svg></span>); }
 function CmpBar({ pct }: any) { return <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><span style={{ width: 72, height: 6, borderRadius: 99, background: "var(--ds-line)", display: "inline-block", overflow: "hidden" }}><span style={{ display: "block", height: "100%", width: pct + "%", background: pct >= 95 ? "#0E5C3A" : pct >= 80 ? "#B45309" : "#B91C1C" }} /></span><b style={{ fontSize: 13 }}>{pct}%</b></span>; }
 
 function CompliancePage({ me }: any) {
@@ -6319,7 +6355,26 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
   useEffect(() => { if (!leadId && !jobOpen && !custOpen) window.dispatchEvent(new Event("wp-refresh")); }, [leadId, jobOpen, custOpen]);
   const [appMode, setAppMode] = useState(() => localStorage.getItem("wp_app") || "all"); const [favs, setFavs] = useState<any[]>([]); const [tabSignal, setTabSignal] = useState<any>(null);
   const [theme, setTheme] = useState(() => localStorage.getItem("wp_theme") || "light");
-  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem("wp_theme", theme); }, [theme]);
+  // v151: the chosen theme applies ONLY inside the signed-in app. The public
+  // website and sign-in screens always render in the default design, whatever
+  // the saved preference says.
+  useEffect(() => { document.documentElement.dataset.theme = user ? theme : "light"; localStorage.setItem("wp_theme", theme); }, [theme, user]);
+  // v151: sign out after 8 hours without any activity (the server enforces the
+  // same limit on the session itself; this makes the sign-out happen on time
+  // even when no request is in flight).
+  useEffect(() => {
+    if (!user) return;
+    try { sessionStorage.removeItem("wp_idle_out"); } catch {}
+    const KEY = "wp_last_activity";
+    const LIMIT = 8 * 3600 * 1000;
+    try { if (!localStorage.getItem(KEY)) localStorage.setItem(KEY, String(Date.now())); } catch {}
+    let lastWrite = 0;
+    const bump = () => { const t = Date.now(); if (t - lastWrite > 30000) { lastWrite = t; try { localStorage.setItem(KEY, String(t)); } catch {} } };
+    const evts = ["mousedown", "keydown", "touchstart", "scroll", "wheel"];
+    evts.forEach(e => window.addEventListener(e, bump, { passive: true }));
+    const iv = setInterval(() => { const last = Number(localStorage.getItem(KEY) || 0); if (last && Date.now() - last > LIMIT) { try { sessionStorage.setItem("wp_idle_out", "1"); } catch {} api("/api/auth/logout", { method: "POST", body: {} }).catch(() => {}).finally(() => location.reload()); } }, 60000);
+    return () => { evts.forEach(e => window.removeEventListener(e, bump)); clearInterval(iv); };
+  }, [user?.id]);
   useEffect(() => { if (user && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {}); }, [user?.id]);
   useEffect(() => { (window as any).wpLogTime = () => setLtOpen(true); (window as any).wpOpenJob = (id: string) => setJobOpen(id); (window as any).wpOpenLead = (id: string) => openLead(id); (window as any).wpOpenInboxItem = (id: string) => { try { localStorage.setItem("wp_open_inbox", id); } catch {} setNav({ view: "inbox" }); }; (window as any).wpOpenAccount = (id: string) => setCustOpen(id); (window as any).wpGoTab = (view: string, tab: string) => { setTabSignal({ view, tab, n: Date.now() }); go({ view }); }; }, []);
   useEffect(() => { localStorage.setItem("wp_app", appMode); }, [appMode]);
@@ -6375,7 +6430,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
   const topNavEl = (<>{openMenu && <div className="tnScrim" onClick={() => setOpenMenu("")} />}<header className="topnav"><div className="tnBrand"><Logo /></div><span className="tnBrandDiv" /><nav className="tnGroups">{NAV_MODEL.map(g => { const items = g.items.filter((it: any) => inApp(it.v)); if (!items.length) return null; const active = items.some((it: any) => nav.view === it.v); return (<div key={g.id} className="tnGroup"><button className={`tnBtn ${active ? "on" : ""} ${openMenu === g.id ? "open" : ""}`} onClick={(e) => { if (openMenu === g.id) { setOpenMenu(""); return; } const r = e.currentTarget.getBoundingClientRect(); setMenuPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - 248)), top: r.bottom + 8 }); setOpenMenu(g.id); }}><span>{g.label}</span><svg className="tnCaret" width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg></button>{openMenu === g.id && <div className="tnPanel" style={{ position: "fixed", left: menuPos.left, top: menuPos.top - 1 }}>{items.map((it: any) => <button key={it.label} className={`tnItem ${nav.view === it.v && !it.tab ? "on" : ""}`} onClick={() => { setOpenMenu(""); if (it.tab) { go({ view: "planner" }); (window as any).wpGoTab?.("planner", it.tab); } else go({ view: it.v }); }}><span className="tnDot" />{it.label}{it.cnt ? <span className="tnCnt">{it.cnt}</span> : null}</button>)}</div>}</div>); })}</nav><span className="tnSpacer" /><span className="tnDivider" /><select className="wsSwitch tnWs" value={user.workspace_id} onChange={async e => { if (e.target.value === "__new") { const name = prompt("New business / workspace name"); if (name) { await api("/api/workspaces", { method: "POST", body: { name } }); location.reload(); } return; } await api("/api/workspaces/switch", { method: "POST", body: { workspace_id: e.target.value } }); location.reload(); }}>{workspaces.map((w: any) => <option key={w.workspace_id} value={w.workspace_id}>{w.name} ({w.role})</option>)}<option value="__new">+ New workspace…</option></select><button className="tnProfile" onClick={() => setProfOpen(true)} title={"Your profile — " + user.name}><Avatar u={user} size={30} /><span className="pcMeta"><b>{user.name}</b><span>{user.role}</span></span></button></header></>);
   if (user.workspace_suspended && !user.is_platform_admin) return (<div style={{ maxWidth: 520, margin: "60px auto", padding: "0 16px" }}><div className="card" style={{ textAlign: "center", padding: 28 }}><div style={{ fontSize: 34 }}>⏸</div><h2 style={{ margin: "8px 0" }}>This workspace is suspended</h2><p className="muted">{user.workspace_name} has been suspended by the platform operator. Your data is safe — contact the operator to restore access, or switch to another workspace.</p><div className="rowflex" style={{ justifyContent: "center", marginTop: 14 }}>{workspaces.filter((w: any) => w.id !== user.workspace_id).map((w: any) => <button key={w.id} className="btn ghost" onClick={async () => { await api("/api/workspaces/switch", { method: "POST", body: { workspace_id: w.id } }); location.reload(); }}>Switch to {w.name}</button>)}<button className="btn ghost" onClick={async () => { await fetch("/api/auth/logout", { method: "POST" }).catch(() => {}); location.reload(); }}>Sign out</button></div></div></div>);
   return (<div>
-    {bill?.subscription?.status === "trialing" && <div style={{ background: (bill.trial_days_left ?? 1) <= 3 ? "#fef2f2" : "#fffbeb", color: (bill.trial_days_left ?? 1) <= 3 ? "#991b1b" : "#92400e", padding: "7px 16px", display: "flex", gap: 12, alignItems: "center", fontSize: 13.5, borderBottom: "1px solid #e5e7eb" }}><span style={{ flex: 1 }}><b>{bill.subscription.plan ? bill.subscription.plan[0].toUpperCase() + bill.subscription.plan.slice(1) : "Pro"} trial</b> — {bill.trial_days_left > 0 ? `${bill.trial_days_left} day${bill.trial_days_left === 1 ? "" : "s"} left on this workspace` : "this workspace's trial has ended"}. Every workspace carries its own plan.</span><button className="btn small" onClick={() => go({ view: "settings" })}>See plans →</button></div>}
+    {bill?.subscription?.status === "trialing" && <div className="trialStrip" style={{ background: (bill.trial_days_left ?? 1) <= 3 ? "#fef2f2" : "#fffbeb", color: (bill.trial_days_left ?? 1) <= 3 ? "#991b1b" : "#92400e", padding: "7px 16px", display: "flex", gap: 12, alignItems: "center", fontSize: 13.5, borderBottom: "1px solid #e5e7eb" }}><span style={{ flex: 1 }}><b>{bill.subscription.plan ? bill.subscription.plan[0].toUpperCase() + bill.subscription.plan.slice(1) : "Pro"} trial</b> — {bill.trial_days_left > 0 ? `${bill.trial_days_left} day${bill.trial_days_left === 1 ? "" : "s"} left on this workspace` : "this workspace's trial has ended"}. Every workspace carries its own plan.</span><button className="btn small" onClick={() => go({ view: "settings" })}>See plans →</button></div>}
     {user.impersonation && <div style={{ background: "#991b1b", color: "#fff", padding: "8px 16px", display: "flex", gap: 12, alignItems: "center", fontSize: 13.5 }}><span><b>Impersonation</b> — viewing as {user.name} ({user.workspace_name}). Started by {user.impersonation.by_name}; ends {dt(user.impersonation.expires_at)}. Everything done in this window is audited.</span><span style={{ flex: 1 }} /><button className="btn small" style={{ background: "#fff", color: "#991b1b", fontWeight: 700 }} onClick={async () => { await api("/api/auth/impersonation/exit", { method: "POST", body: {} }); location.reload(); }}>Exit impersonation</button></div>}
     <div className={`layout ${topNav ? "topLayout" : ""}`}>
       <ToastHost />
@@ -6452,7 +6507,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
       {nav.view === "ops" && viewOK && <Ops />}
       {nav.view === "integrity" && viewOK && <IntegrityCenter openJob={(id: string) => setJobOpen(id)} openLead={openLead} />}
       {nav.view === "compliance" && viewOK && <CompliancePage me={user} />}
-      {nav.view === "settings" && viewOK && <Settings users={users} setUsers={setUsers} priceBook={priceBook} setPriceBook={setPriceBook} onJump={(v: string) => go({ view: v as any })} me={user} />}
+      {nav.view === "settings" && viewOK && <Settings users={users} setUsers={setUsers} priceBook={priceBook} setPriceBook={setPriceBook} onJump={(v: string) => go({ view: v as any })} me={user} theme={theme} setTheme={setTheme} />}
       {nav.view === "billing" && viewOK && <Billing />}
       {nav.view === "admin" && viewOK && <Admin />}
       </EB>
