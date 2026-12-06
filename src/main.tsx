@@ -5954,10 +5954,163 @@ function CmpDocs({ facId, canEdit }: any) {
   </div>);
 }
 
+// v147/v148: the facility diagram — an engineering cross-section per tank.
+// USTs are drawn buried below grade, ASTs on a pad inside containment. Every
+// component sits at its physical location with a numbered pin in its status
+// color; the numbered schedule under the drawing is the engineer's parts list:
+// status, what is due, what needs repair, and the last repair — no digging.
+const DG_WORD: Record<string, string> = { failed: "Repair needed", overdue: "Overdue", due_soon: "Due soon", compliant: "All OK", waived: "Waived" };
+const DG_ORDER = ["spill_bucket", "overfill", "atg", "sump", "stp", "alld", "piping", "dispenser", "sensor", "cathodic", "catch_basin", "tank", "other"];
+function dgSlot(c: any, used: Set<string>): string {
+  let slot = c.comp_type || "other";
+  if (slot === "sump") slot = /dispenser/i.test(c.label || "") ? "dispenser_sump" : "sump_turbine";
+  if (used.has(slot)) slot = slot === "sump_turbine" ? "sump_alt" : "other";
+  used.add(slot);
+  return slot;
+}
+const DG_POS_UST: Record<string, [number, number]> = { spill_bucket: [190, 76], overfill: [224, 138], atg: [62, 32], sump_turbine: [352, 102], sump_alt: [318, 102], stp: [384, 118], alld: [470, 98], piping: [522, 98], dispenser: [620, 48], dispenser_sump: [620, 106], sensor: [330, 214], cathodic: [94, 212], catch_basin: [548, 78], tank: [432, 206], other: [250, 248] };
+const DG_POS_AST: Record<string, [number, number]> = { spill_bucket: [176, 196], overfill: [198, 102], atg: [62, 56], sump_turbine: [352, 232], sump_alt: [318, 232], stp: [384, 232], alld: [470, 244], piping: [522, 244], dispenser: [620, 192], dispenser_sump: [620, 236], sensor: [330, 212], cathodic: [94, 260], catch_basin: [556, 236], tank: [432, 198], other: [250, 272] };
+function CmpTankDrawing({ tank, pins }: any) {
+  const col = (s: string) => (CMP_ST[s] || CMP_ST.compliant).c;
+  const ast = String(tank.tank_type || "UST").toUpperCase() === "AST";
+  const L = "#85958A", M = "#5B6B62";
+  const pin = (p: any) => (<g key={p.c.id} onClick={p.go} style={{ cursor: "pointer" }}>
+    <circle cx={p.x} cy={p.y} r={13} fill={col(p.c.status)} stroke="#fff" strokeWidth={2.5} />
+    <text x={p.x} y={p.y + 4} textAnchor="middle" fontSize={11.5} fontWeight={800} fill="#fff" style={{ pointerEvents: "none" }}>{p.n}</text>
+  </g>);
+  return (<svg className="dgSvg" viewBox="0 0 720 300" role="img" aria-label={(ast ? "Above-ground" : "Underground") + " tank diagram"}>
+    {!ast && (<>
+      <line x1={8} y1={84} x2={712} y2={84} stroke={M} strokeWidth={2} />
+      {Array.from({ length: 24 }, (_, i) => <line key={i} x1={14 + i * 30} y1={84} x2={4 + i * 30} y2={96} stroke={L} strokeWidth={1.4} />)}
+      <rect x={150} y={130} width={350} height={95} rx={47} fill="#EAF3EE" stroke={M} strokeWidth={2} />
+      <rect x={157} y={137} width={336} height={81} rx={40} fill="none" stroke={L} strokeWidth={1} strokeDasharray="4 3" />
+      <clipPath id={"dgf" + tank.id}><rect x={150} y={130} width={350} height={95} rx={47} /></clipPath>
+      <rect x={150} y={180} width={350} height={45} fill="#0E5C3A" fillOpacity={0.16} clipPath={"url(#dgf" + tank.id + ")"} />
+      <rect x={182} y={84} width={16} height={50} fill="#fff" stroke={M} strokeWidth={1.6} />
+      <rect x={172} y={72} width={36} height={13} rx={3} fill="#fff" stroke={M} strokeWidth={1.6} />
+      <rect x={452} y={38} width={9} height={96} fill="#fff" stroke={M} strokeWidth={1.6} />
+      <path d="M 448 38 a 8.5 8.5 0 0 1 17 0 Z" fill="#fff" stroke={M} strokeWidth={1.6} />
+      <rect x={38} y={12} width={48} height={38} rx={4} fill="#fff" stroke={M} strokeWidth={1.8} />
+      <line x1={86} y1={30} x2={238} y2={30} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
+      <line x1={238} y1={30} x2={238} y2={130} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
+      <rect x={322} y={92} width={62} height={42} fill="#fff" stroke={M} strokeWidth={1.8} />
+      <circle cx={353} cy={116} r={10} fill="none" stroke={M} strokeWidth={1.6} />
+      <path d="M 384 104 H 606" stroke={M} strokeWidth={3} fill="none" />
+      <rect x={592} y={96} width={56} height={30} fill="#fff" stroke={M} strokeWidth={1.8} />
+      <rect x={598} y={22} width={44} height={62} rx={4} fill="#fff" stroke={M} strokeWidth={1.8} />
+      <line x1={606} y1={40} x2={634} y2={40} stroke={L} strokeWidth={1.4} />
+      <rect x={532} y={76} width={32} height={8} fill="#fff" stroke={M} strokeWidth={1.4} />
+      {tank.components.some((c: any) => c.comp_type === "cathodic") && (<><ellipse cx={94} cy={212} rx={16} ry={10} fill="#fff" stroke={M} strokeWidth={1.6} /><path d="M 110 208 C 128 200, 138 196, 152 190" stroke={L} strokeWidth={1.2} strokeDasharray="4 3" fill="none" /></>)}
+    </>)}
+    {ast && (<>
+      <path d="M 92 262 V 238 H 560 V 262" fill="none" stroke={M} strokeWidth={2} />
+      <line x1={8} y1={262} x2={712} y2={262} stroke={M} strokeWidth={2} />
+      {Array.from({ length: 24 }, (_, i) => <line key={i} x1={14 + i * 30} y1={262} x2={4 + i * 30} y2={274} stroke={L} strokeWidth={1.4} />)}
+      <rect x={150} y={92} width={350} height={128} rx={14} fill="#EAF3EE" stroke={M} strokeWidth={2} />
+      <clipPath id={"dgfa" + tank.id}><rect x={150} y={92} width={350} height={128} rx={14} /></clipPath>
+      <rect x={150} y={172} width={350} height={48} fill="#0E5C3A" fillOpacity={0.16} clipPath={"url(#dgfa" + tank.id + ")"} />
+      <rect x={196} y={220} width={26} height={16} fill="#fff" stroke={M} strokeWidth={1.6} />
+      <rect x={428} y={220} width={26} height={16} fill="#fff" stroke={M} strokeWidth={1.6} />
+      <rect x={182} y={58} width={15} height={36} fill="#fff" stroke={M} strokeWidth={1.6} />
+      <rect x={162} y={186} width={40} height={34} rx={3} fill="#fff" stroke={M} strokeWidth={1.6} />
+      <rect x={452} y={46} width={9} height={48} fill="#fff" stroke={M} strokeWidth={1.6} />
+      <path d="M 448 46 a 8.5 8.5 0 0 1 17 0 Z" fill="#fff" stroke={M} strokeWidth={1.6} />
+      <rect x={38} y={36} width={48} height={38} rx={4} fill="#fff" stroke={M} strokeWidth={1.8} />
+      <line x1={62} y1={74} x2={62} y2={238} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
+      <line x1={62} y1={238} x2={238} y2={238} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
+      <line x1={238} y1={238} x2={238} y2={220} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
+      <rect x={322} y={224} width={62} height={16} fill="#fff" stroke={M} strokeWidth={1.8} />
+      <path d="M 384 246 H 606" stroke={M} strokeWidth={3} fill="none" />
+      <rect x={592} y={228} width={56} height={18} fill="#fff" stroke={M} strokeWidth={1.8} />
+      <rect x={598} y={168} width={44} height={58} rx={4} fill="#fff" stroke={M} strokeWidth={1.8} />
+      {tank.components.some((c: any) => c.comp_type === "cathodic") && <ellipse cx={94} cy={260} rx={16} ry={9} fill="#fff" stroke={M} strokeWidth={1.6} />}
+    </>)}
+    {pins.map(pin)}
+  </svg>);
+}
+function CmpDiagram({ tree, openTanks, onToggleTank, onJump }: any) {
+  const counts = tree.counts || {};
+  const go = (tid: string, cid: string) => onJump(tid, cid);
+  const col = (s: string) => (CMP_ST[s] || CMP_ST.compliant).c;
+  return (<div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}>
+    <div className="rowflex" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+      <div className="secLabel">Facility diagram — every tank & component at this site</div>
+      <div className="rowflex" style={{ gap: 12, fontSize: 12, flexWrap: "wrap" }}>
+        {[["failed", counts.failed || 0], ["overdue", counts.overdue || 0], ["due_soon", counts.due_soon || 0], ["compliant", counts.compliant || 0]].map(([s, n]: any) => <span key={s} style={{ display: "inline-flex", alignItems: "center", gap: 5, color: col(s), fontWeight: 700 }}><span style={{ width: 8, height: 8, borderRadius: 99, background: col(s), display: "inline-block" }} />{n} {s === "failed" ? "repair needed" : s === "due_soon" ? "due soon" : s}</span>)}
+      </div>
+    </div>
+    {(tree.facility_obligations || []).length > 0 && <div className="dgFilings">{tree.facility_obligations.map((o: any) => <span key={o.id} className="dgFileNode" style={{ borderLeftColor: col(o.status) }}><b>{o.name}</b><span className="muted"> · {o.status === "compliant" ? "next " + cmpD(o.next_due) : DG_WORD[o.status] + (o.next_due ? " · " + cmpD(o.next_due) : "")}</span></span>)}</div>}
+    {tree.tanks.map((t: any) => {
+      const ast = String(t.tank_type || "UST").toUpperCase() === "AST";
+      const used = new Set<string>();
+      const ordered = [...t.components].sort((a: any, b: any) => DG_ORDER.indexOf(a.comp_type) - DG_ORDER.indexOf(b.comp_type));
+      const pins = ordered.map((c: any, i: number) => { const slot = dgSlot(c, used); const pos = (ast ? DG_POS_AST : DG_POS_UST)[slot] || (ast ? DG_POS_AST : DG_POS_UST).other; const off = slot === "other" ? (used.size % 4) * 34 : 0; return { c, n: i + 1, x: pos[0] + off, y: pos[1], go: (e: any) => { e?.stopPropagation?.(); go(t.id, c.id); } }; });
+      const open = openTanks.has(t.id);
+      return (<div key={t.id} className="dgTankCard">
+        <div className="rowflex" style={{ gap: 10, alignItems: "baseline", flexWrap: "wrap", cursor: "pointer" }} onClick={() => onToggleTank(t.id)}>
+          <span style={{ fontSize: 12, color: "#5B6B62" }}>{open ? "▾" : "▸"}</span>
+          <b style={{ fontSize: 15 }}>{t.label}</b>
+          <span className="muted" style={{ fontSize: 12.5 }}>{ast ? "Above-ground (AST)" : "Underground (UST)"} · {Number(t.capacity_gal).toLocaleString()} gal · {t.product || "—"} · installed {cmpD(t.install_date)}</span>
+          <span style={{ flex: 1 }} />
+          <span style={{ fontSize: 11.5, fontWeight: 800, color: col(t.status), textTransform: "uppercase", letterSpacing: ".04em" }}>{DG_WORD[t.status] || ""}</span>
+          <b style={{ fontSize: 13 }}>{t.pct}% compliant</b>
+        </div>
+        <div className="dgSvgWrap" onClick={() => onToggleTank(t.id)}><CmpTankDrawing tank={t} pins={pins} /></div>
+        {!open && <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>Tap the tank to open its component schedule and full detail.</div>}
+        {open && <div className="dgSched">
+          {pins.map(p => (<div key={p.c.id} className="dgSchedRow" onClick={(e: any) => p.go(e)} title="Jump to this component's detail">
+            <span className="dgNum" style={{ background: col(p.c.status) }}>{p.n}</span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span className="rowflex" style={{ justifyContent: "space-between", gap: 8 }}><b style={{ fontSize: 13 }}>{p.c.label}</b><span style={{ fontSize: 11, fontWeight: 800, color: col(p.c.status), textTransform: "uppercase", letterSpacing: ".04em", whiteSpace: "nowrap" }}>{DG_WORD[p.c.status]}</span></span>
+              {p.c.make_model ? <span className="muted" style={{ fontSize: 12, display: "block" }}>{p.c.make_model}</span> : null}
+              <span style={{ fontSize: 12.5, display: "block", marginTop: 1, fontWeight: p.c.status === "failed" || p.c.status === "overdue" ? 700 : 500, color: p.c.status === "failed" || p.c.status === "overdue" ? "#B91C1C" : p.c.status === "due_soon" ? "#B45309" : "inherit" }}>{p.c.action}</span>
+              {p.c.action_detail ? <span className="muted" style={{ fontSize: 12, display: "block" }}>{String(p.c.action_detail).slice(0, 140)}</span> : null}
+              {p.c.last_repair ? <span className="muted" style={{ fontSize: 12, display: "block" }}>Last repair {cmpD(p.c.last_repair.event_date)} — {String(p.c.last_repair.description || "").slice(0, 110)}</span> : null}
+            </span>
+          </div>))}
+        </div>}
+      </div>);
+    })}
+    {!tree.tanks.length && <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>No tanks recorded at this facility yet — add the first tank below and its diagram, components and due dates appear here automatically.</div>}
+  </div>);
+}
+// v147: live sync panel — leads, projects, work orders, inspections, proposals,
+// notes & comments for this client, plus one merged activity timeline. All read
+// live from the app on every open; nothing here is a static copy.
+function CmpSyncPanel({ related }: any) {
+  const toneC: Record<string, string> = { bad: "#B91C1C", ok: "#0E5C3A", warn: "#B45309", info: "#85958A" };
+  const empty = !related.leads?.length && !related.jobs?.length && !related.proposals?.length && !related.notes?.length && !related.timeline?.length;
+  return (<div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}>
+    <div className="secLabel">Synced from the whole app — leads, proposals, projects, notes & comments</div>
+    {empty && <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>Nothing connected yet. The moment a lead, proposal, project, work order, inspection, note or comment exists anywhere in Workpile for this client, it shows up here automatically — always current.</div>}
+    {(related.leads || []).length > 0 && <div style={{ marginTop: 8 }}><div className="muted" style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em" }}>Leads</div>
+      {related.leads.map((l: any) => <div key={l.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0", fontSize: 13 }}><span style={{ cursor: "pointer", color: "#0E5C3A", fontWeight: 600 }} onClick={() => (window as any).wpOpenLead?.(l.id)}>{l.lead_no ? l.lead_no + " — " : ""}{l.service_requested}</span><span className="muted">{String(l.state || "").replaceAll("_", " ")}{l.est_value ? " · " + CMP_MONEY(l.est_value) : ""}{l.next_action ? " · next: " + l.next_action : ""}</span></div>)}
+    </div>}
+    {(related.jobs || []).length > 0 && <div style={{ marginTop: 10 }}><div className="muted" style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em" }}>Projects, work orders & inspections</div>
+      {related.jobs.map((j: any) => <div key={j.id} style={{ padding: "5px 0" }}>
+        <div className="rowflex" style={{ justifyContent: "space-between", fontSize: 13 }}><span style={{ cursor: "pointer", color: "#0E5C3A", fontWeight: 600 }} onClick={() => (window as any).wpOpenJob?.(j.id)}>{j.project_no} — {j.service_requested}</span><span className="muted" style={{ textTransform: "capitalize" }}>{String(j.stage || "").replaceAll("_", " ").toLowerCase()}</span></div>
+        {(j.work_orders || []).map((w: any) => <div key={w.id} className="muted" style={{ fontSize: 12.5, padding: "2px 0 2px 14px" }}>Work order — {w.title} · <span style={{ textTransform: "capitalize" }}>{String(w.status || "").replaceAll("_", " ")}</span></div>)}
+        {(j.inspections || []).map((i: any) => <div key={i.id} className="muted" style={{ fontSize: 12.5, padding: "2px 0 2px 14px" }}>Inspection — {i.title} · {i.status}{i.result ? " · " + String(i.result).replaceAll("_", " ") : ""}</div>)}
+      </div>)}
+    </div>}
+    {(related.proposals || []).length > 0 && <div style={{ marginTop: 10 }}><div className="muted" style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em" }}>Proposals</div>
+      {related.proposals.map((p: any) => <div key={p.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0", fontSize: 13 }}><span style={{ cursor: "pointer", color: "#0E5C3A", fontWeight: 600 }} onClick={() => (window as any).wpOpenLead?.(p.lead_id)}>Proposal {p.quote_no || "#" + p.number} — {CMP_MONEY(p.total)}</span><span className="muted" style={{ textTransform: "capitalize" }}>{p.status}</span></div>)}
+    </div>}
+    {(related.notes || []).length > 0 && <div style={{ marginTop: 10 }}><div className="muted" style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em" }}>Notes & comments</div>
+      {related.notes.map((n: any) => <div key={n.id} style={{ padding: "5px 0", fontSize: 13 }}>{n.title ? <b>{n.title} — </b> : ""}{String(n.body || "").slice(0, 240)}<div className="muted" style={{ fontSize: 12 }}>{n.kind === "comment" ? "Comment" : "Note"} on {n.on_label}{n.user_name ? " · " + n.user_name : ""} · {cmpD(String(n.created_at || "").slice(0, 10))}</div></div>)}
+    </div>}
+    {(related.timeline || []).length > 0 && <div style={{ marginTop: 10 }}><div className="muted" style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em" }}>Latest activity at this facility</div>
+      <div style={{ marginTop: 4 }}>{related.timeline.map((t: any, i: number) => <div key={i} className="rowflex" style={{ gap: 8, padding: "4px 0", fontSize: 13, alignItems: "flex-start" }}><span style={{ width: 8, height: 8, borderRadius: 99, background: toneC[t.tone] || toneC.info, marginTop: 5, flexShrink: 0 }} /><span style={{ flex: 1 }}>{t.text}{t.on_label ? <span className="muted"> · on {t.on_label}</span> : ""}</span><span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{cmpD(t.date)}</span></div>)}</div>
+    </div>}
+  </div>);
+}
 function CmpFacilityDetail({ facId, setMsg, canEdit }: any) {
   const [tree, setTree] = useState<any>(null);
   const [related, setRelated] = useState<any>(null);
   const [links, setLinks] = useState<any[]>([]);
+  const [openTanks, setOpenTanks] = useState<Set<string>>(new Set());
+  const toggleTank = (tid: string) => setOpenTanks(prev => { const n = new Set(prev); if (n.has(tid)) n.delete(tid); else n.add(tid); return n; });
+  const jumpToComp = (tid: string, cid: string) => { setOpenTanks(prev => new Set(prev).add(tid)); setTimeout(() => document.getElementById("cmpc-" + cid)?.scrollIntoView({ behavior: "smooth", block: "start" }), 130); };
   const [rec, setRec] = useState<string | null>(null);
   const [tf, setTf] = useState<any>({ tank_type: "UST", standard_set: true });
   const [cf2, setCf2] = useState<any>({ comp_type: "sump" });
@@ -5975,14 +6128,12 @@ function CmpFacilityDetail({ facId, setMsg, canEdit }: any) {
   return (<div className="card">
     <div className="rowflex" style={{ justifyContent: "space-between", alignItems: "flex-start" }}><div><b style={{ fontSize: 18 }}>{tree.name}</b><div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{tree.client?.name} · {tree.address} {tree.city} · {tree.county} County · {tree.jurisdictions} · PBS {tree.pbs_id || "—"}</div></div><span style={{ textAlign: "right" }}><div style={{ fontSize: 24, fontWeight: 800 }}>{tree.compliance_pct}%</div><div className="muted" style={{ fontSize: 12 }}>compliant</div></span></div>
     <div className="rowflex" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}><button className="btn ghost small" onClick={() => window.open("/api/compliance/facilities/" + facId + "/packet")}>Audit packet</button>{canEdit && <button className="btn ghost small" onClick={async () => { const r = await api(`/api/compliance/facilities/${facId}/portal-link`, { method: "POST", body: {} }); prompt("Client portal link (read-only, no pricing):", r.url); }}>Client portal link</button>}</div>
+    <CmpDiagram tree={tree} openTanks={openTanks} onToggleTank={toggleTank} onJump={jumpToComp} />
     {(tree.facility_obligations || []).length > 0 && <div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}><div className="secLabel">Facility filings & renewals</div>{tree.facility_obligations.map(obLine)}</div>}
-    {related && (related.jobs.length > 0 || related.proposals.length > 0) && <div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}><div className="secLabel">Connected work — projects & proposals for this client</div>
-      {related.jobs.map((j: any) => <div key={j.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0", fontSize: 13 }}><span style={{ cursor: "pointer", color: "#0E5C3A", fontWeight: 600 }} onClick={() => (window as any).wpOpenJob?.(j.id)}>{j.project_no} — {j.service_requested}</span><span className="muted" style={{ textTransform: "capitalize" }}>{String(j.stage || "").replaceAll("_", " ").toLowerCase()}</span></div>)}
-      {related.proposals.map((p: any) => <div key={p.id} className="rowflex" style={{ justifyContent: "space-between", padding: "5px 0", fontSize: 13 }}><span style={{ cursor: "pointer", color: "#0E5C3A", fontWeight: 600 }} onClick={() => (window as any).wpOpenLead?.(p.lead_id)}>Proposal {p.quote_no || "#" + p.number} — {CMP_MONEY(p.total)}</span><span className="muted" style={{ textTransform: "capitalize" }}>{p.status}</span></div>)}
-    </div>}
+    {related && <CmpSyncPanel related={related} />}
     {tree.tanks.map((t: any) => (<div key={t.id} style={{ borderTop: "1px solid var(--ds-line)", marginTop: 14, paddingTop: 10 }}>
-      <div className="rowflex" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 15 }}>{t.label}</b><span className="muted" style={{ fontSize: 12.5 }}>{t.tank_type} · {Number(t.capacity_gal).toLocaleString()} gal · {t.product} · installed {cmpD(t.install_date)}</span></div>
-      {t.components.map((c: any) => (<div key={c.id} style={{ marginTop: 8 }}>
+      <div className="rowflex" style={{ justifyContent: "space-between", cursor: "pointer" }} onClick={() => toggleTank(t.id)}><span className="rowflex" style={{ gap: 8, alignItems: "baseline" }}><span style={{ fontSize: 12, color: "#5B6B62" }}>{openTanks.has(t.id) ? "▾" : "▸"}</span><b style={{ fontSize: 15 }}>{t.label}</b></span><span className="muted" style={{ fontSize: 12.5 }}>{t.tank_type} · {Number(t.capacity_gal).toLocaleString()} gal · {t.product} · installed {cmpD(t.install_date)}</span></div>
+      {openTanks.has(t.id) && t.components.map((c: any) => (<div key={c.id} id={"cmpc-" + c.id} style={{ marginTop: 8, scrollMarginTop: 80 }}>
         <div className="rowflex" style={{ justifyContent: "space-between" }}><span style={{ fontSize: 13.5, fontWeight: 600 }}>{c.label}{c.make_model ? <span className="muted" style={{ fontWeight: 400 }}> · {c.make_model}</span> : ""}</span>{canEdit && <span className="rowflex" style={{ gap: 6 }}><button className="btn ghost small" onClick={() => post("/api/compliance/events", { component_id: c.id, event_type: "repair", event_date: new Date().toISOString().slice(0, 10), description: prompt("Repair performed — describe the work:") || "" }, "Repair logged.")}>Log repair</button></span>}</div>
         {c.obligations.map(obLine)}
         {c.events.filter((e: any) => e.event_type === "repair").map((e: any) => <div key={e.id} className="muted" style={{ fontSize: 12.5, padding: "2px 0" }}>Repair {cmpD(e.event_date)} — {e.description}{e.job_id ? <> · <span style={{ color: "#0E5C3A", fontWeight: 600, cursor: "pointer" }} onClick={() => (window as any).wpOpenJob?.(e.job_id)}>open project</span></> : ""}</div>)}

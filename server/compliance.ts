@@ -149,6 +149,20 @@ export function complianceOverview(ws: string): any {
     upcoming: by(views.filter(v => v.status === "compliant" && v.next_due).slice(0, 200)).slice(0, 10),
   };
 }
+// v147: diagram rollups — one glanceable status + plain-language action per component/tank.
+const DG_RANK: Record<string, number> = { failed: 4, overdue: 3, due_soon: 2, compliant: 1, waived: 0 };
+export function diagramRollup(obs: any[], events: any[]): { status: string; action: string; detail: string; last_repair: any } {
+  const last_repair = events.find(e => e.event_type === "repair") || null;
+  if (!obs.length) return { status: "compliant", action: "No scheduled requirements", detail: "", last_repair };
+  const worst = obs.reduce((a, o) => (DG_RANK[o.status] > DG_RANK[a] ? o.status : a), "waived");
+  const byDue = [...obs].sort((a, b) => String(a.next_due || "9999").localeCompare(String(b.next_due || "9999")));
+  if (worst === "failed") { const o = byDue.find(x => x.status === "failed")!; return { status: worst, action: `${o.name} FAILED — repair needed`, detail: o.last_event?.description || "", last_repair }; }
+  if (worst === "overdue") { const o = byDue.find(x => x.status === "overdue")!; return { status: worst, action: `${o.name} overdue — due ${o.next_due}`, detail: "", last_repair }; }
+  if (worst === "due_soon") { const o = byDue.find(x => x.status === "due_soon")!; return { status: worst, action: `${o.name} due ${o.next_due}`, detail: "", last_repair }; }
+  if (worst === "waived") return { status: worst, action: "Waived", detail: "", last_repair };
+  const next = byDue.find(x => x.next_due);
+  return { status: "compliant", action: next ? `Next: ${next.name} · ${next.next_due}` : "Nothing scheduled", detail: "", last_repair };
+}
 export function facilityTree(ws: string, facId: string): any {
   const todayIso = new Date().toISOString().slice(0, 10);
   const fac = db.prepare("SELECT * FROM cmp_facilities WHERE id=? AND workspace_id=?").get(facId, ws) as any;
@@ -158,9 +172,14 @@ export function facilityTree(ws: string, facId: string): any {
     const comps = (db.prepare("SELECT * FROM cmp_components WHERE tank_id=? ORDER BY label").all(t.id) as any[]).map(c => {
       const obs = (db.prepare("SELECT * FROM cmp_obligations WHERE component_id=? ORDER BY next_due").all(c.id) as any[]).map(o => obligationView(o, todayIso));
       const events = db.prepare("SELECT * FROM cmp_events WHERE component_id=? ORDER BY event_date DESC, created_at DESC LIMIT 12").all(c.id) as any[];
-      return { ...c, obligations: obs, events };
+      const dg = diagramRollup(obs, events);
+      return { ...c, obligations: obs, events, status: dg.status, action: dg.action, action_detail: dg.detail, last_repair: dg.last_repair };
     });
-    return { ...t, components: comps };
+    const allObs = comps.flatMap(c => c.obligations);
+    const tStatus = comps.reduce((a: string, c: any) => (DG_RANK[c.status] > DG_RANK[a] ? c.status : a), "waived");
+    const tTotal = allObs.length;
+    const tOk = allObs.filter(o => o.status === "compliant" || o.status === "waived").length;
+    return { ...t, components: comps, status: comps.length ? tStatus : "compliant", pct: tTotal ? Math.round(100 * tOk / tTotal) : 100, attention: comps.filter((c: any) => c.status === "failed" || c.status === "overdue").length };
   });
   const facObs = (db.prepare("SELECT * FROM cmp_obligations WHERE facility_id=? ORDER BY next_due").all(facId) as any[]).map(o => obligationView2(o, todayIso));
   return { ...facilityRollup(ws, fac, todayIso), client, tanks, facility_obligations: facObs };
@@ -494,14 +513,43 @@ export function recordCmpEvent(ws: string, input: { facility_id?: string | null;
   }
   return id;
 }
+// v147: the facility's live sync view — everything the rest of the app knows about
+// this client, read fresh on every load: leads, proposals, projects with their work
+// orders and inspections, notes & comments, compliance events, and fix tracking,
+// merged into one timeline. Nothing is copied; statuses are the app's own live rows.
 export function relatedForFacility(ws: string, facId: string): any {
   const fac = db.prepare("SELECT * FROM cmp_facilities WHERE id=? AND workspace_id=?").get(facId, ws) as any;
   if (!fac) return null;
   const client = db.prepare("SELECT * FROM cmp_clients WHERE id=?").get(fac.client_id) as any;
-  if (!client) return { jobs: [], proposals: [] };
-  const jobs = db.prepare("SELECT j.id, j.project_no, j.stage, j.value, l.service_requested, l.id lead_id FROM jobs j JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE j.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY j.created_at DESC LIMIT 12").all(ws, client.name) as any[];
-  const proposals = db.prepare("SELECT p.id, p.number, p.quote_no, p.total, p.status, p.lead_id FROM proposals p JOIN leads l ON l.id=p.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE p.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY p.created_at DESC LIMIT 12").all(ws, client.name) as any[];
-  return { jobs, proposals };
+  if (!client) return { jobs: [], proposals: [], leads: [], notes: [], timeline: [] };
+  const nm = client.name;
+  const leads = db.prepare("SELECT l.id, l.lead_no, l.service_requested, l.state, l.est_value, l.next_action, l.next_action_due_at, l.created_at FROM leads l JOIN contacts c ON c.id=l.contact_id WHERE l.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY l.created_at DESC LIMIT 12").all(ws, nm) as any[];
+  const jobs = (db.prepare("SELECT j.id, j.project_no, j.stage, j.value, j.created_at, l.service_requested, l.id lead_id FROM jobs j JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE j.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY j.created_at DESC LIMIT 12").all(ws, nm) as any[]).map(j => ({
+    ...j,
+    work_orders: db.prepare("SELECT id, title, status FROM work_orders WHERE job_id=? ORDER BY created_at LIMIT 8").all(j.id) as any[],
+    inspections: db.prepare("SELECT id, title, status, result FROM inspections WHERE job_id=? ORDER BY created_at DESC LIMIT 6").all(j.id) as any[],
+  }));
+  const proposals = db.prepare("SELECT p.id, p.number, p.quote_no, p.total, p.status, p.lead_id, p.created_at FROM proposals p JOIN leads l ON l.id=p.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE p.workspace_id=? AND LOWER(c.name)=LOWER(?) ORDER BY p.created_at DESC LIMIT 12").all(ws, nm) as any[];
+  const entityIds = [...leads.map(l => l.id), ...jobs.map(j => j.id)];
+  let notes: any[] = [];
+  if (entityIds.length) {
+    const ph = entityIds.map(() => "?").join(",");
+    const n1 = db.prepare(`SELECT n.id, n.entity_type, n.entity_id, n.title, n.body, n.created_at, u.name user_name, 'note' kind FROM notes n LEFT JOIN users u ON u.id=n.user_id WHERE n.workspace_id=? AND n.entity_id IN (${ph}) ORDER BY n.created_at DESC LIMIT 15`).all(ws, ...entityIds) as any[];
+    const n2 = db.prepare(`SELECT f.id, f.entity_type, f.entity_id, '' title, f.body, f.created_at, u.name user_name, 'comment' kind FROM feed_posts f LEFT JOIN users u ON u.id=f.user_id WHERE f.workspace_id=? AND f.entity_id IN (${ph}) ORDER BY f.created_at DESC LIMIT 15`).all(ws, ...entityIds) as any[];
+    notes = [...n1, ...n2].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 15);
+  }
+  const leadNo = new Map(leads.map(l => [l.id, l.lead_no]));
+  const projNo = new Map(jobs.map(j => [j.id, j.project_no]));
+  for (const n of notes) n.on_label = projNo.get(n.entity_id) || leadNo.get(n.entity_id) || n.entity_type;
+  // Merged activity timeline: compliance events at this facility + notes/comments + proposals + fix stages.
+  const tl: any[] = [];
+  const evs = db.prepare("SELECT e.*, c.label component_label, t.label tank_label FROM cmp_events e LEFT JOIN cmp_components c ON c.id=e.component_id LEFT JOIN cmp_tanks t ON t.id=e.tank_id WHERE e.workspace_id=? AND e.facility_id=? ORDER BY e.event_date DESC, e.created_at DESC LIMIT 15").all(ws, facId) as any[];
+  for (const e of evs) tl.push({ date: e.event_date, kind: "event", tone: e.result === "fail" ? "bad" : e.event_type === "repair" ? "ok" : "info", text: `${e.tank_label ? e.tank_label + " · " : ""}${e.component_label ? e.component_label + " — " : ""}${e.description || e.event_type}` });
+  for (const n of notes) tl.push({ date: String(n.created_at || "").slice(0, 10), kind: n.kind, tone: "info", text: `${n.title ? n.title + " — " : ""}${String(n.body || "").slice(0, 220)}`, on_label: n.on_label, user_name: n.user_name });
+  for (const p of proposals) tl.push({ date: String(p.created_at || "").slice(0, 10), kind: "proposal", tone: "info", text: `Proposal ${p.quote_no || "#" + p.number} — $${Math.round(p.total || 0).toLocaleString()} · ${p.status}` });
+  for (const l of complianceLinks(ws).filter((x: any) => x.facility_id === facId)) tl.push({ date: String(l.created_at || "").slice(0, 10), kind: "fix", tone: l.stage === "recorded" ? "ok" : l.stage === "lost" ? "bad" : "warn", text: `Fix tracked — ${l.name}: ${String(l.stage).replaceAll("_", " ")}${l.project_no ? " · " + l.project_no : ""}` });
+  tl.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return { jobs, proposals, leads, notes, timeline: tl.slice(0, 30) };
 }
 export function createWorkProposal(ws: string, userId: string, obligationId: string, opts: { title?: string; price?: number } = {}): any {
   const v = (() => { const o = db.prepare("SELECT * FROM cmp_obligations WHERE id=? AND workspace_id=?").get(obligationId, ws) as any; return o ? obligationView2(o, new Date().toISOString().slice(0, 10)) : null; })();
