@@ -1822,10 +1822,10 @@ aside .sideFoot { border-top-color:var(--ds-line); }
 /* v157: project sheet — phone redesign (stepper, project control, invoice) */
 .stageCap { display: none; }
 @media (max-width: 700px) {
-  .modal.cxJob .path { gap: 3px; margin: 12px 0 6px; overflow: visible; }
-  .modal.cxJob .path .stage { height: 6px !important; min-height: 0; padding: 0 !important; font-size: 0 !important; line-height: 0; border-radius: 99px; flex: 1 1 0; }
-  .modal.cxJob .stageCap { display: block; font-size: 12px; color: var(--ds-mut); margin: 0 0 8px; letter-spacing: .02em; }
-  .modal.cxJob .stageCap b { color: var(--ds-ink); letter-spacing: .04em; }
+  .modal .path { gap: 3px; margin: 12px 0 6px; overflow: visible; }
+  .modal .path .stage { height: 6px !important; min-height: 0; padding: 0 !important; font-size: 0 !important; line-height: 0; border-radius: 99px; flex: 1 1 0; }
+  .modal .stageCap { display: block; font-size: 12px; color: var(--ds-mut); margin: 0 0 8px; letter-spacing: .02em; }
+  .modal .stageCap b { color: var(--ds-ink); letter-spacing: .04em; }
   .modal.cxJob .path + .rowflex { flex-wrap: wrap; gap: 8px; }
   .modal.cxJob .path + .rowflex > span:empty { display: none; }
   .modal.cxJob .path + .rowflex .btn { flex: 1 1 42%; white-space: nowrap; }
@@ -1845,4 +1845,15 @@ aside .sideFoot { border-top-color:var(--ds-line); }
   .tblScroll table { min-width: 560px; }
   .tblScroll td { white-space: nowrap; }
   .tblScroll td:first-child { white-space: normal; min-width: 170px; }
+}
+
+/* v158: lead sheet phone fixes + modal tab bars scroll on phones */
+@media (max-width: 700px) {
+  .nextbar { flex-direction: column; align-items: stretch; }
+  .nextbar > :last-child { display: flex; flex-wrap: wrap; gap: 8px; }
+  .nextbar .btn { flex: 1 1 40%; white-space: nowrap; }
+  .nextbar select { flex: 1 1 100%; width: 100% !important; }
+  .modal .tabs, .cx-sheet .tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .modal .tabs::-webkit-scrollbar, .cx-sheet .tabs::-webkit-scrollbar { display: none; }
+  .modal .tabs button, .cx-sheet .tabs button { white-space: nowrap; flex: none; }
 }
