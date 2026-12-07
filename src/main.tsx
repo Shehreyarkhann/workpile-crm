@@ -3792,12 +3792,12 @@ function MoneyStrip({ m, jobId, onSaved }: any) {
   let ti = 0;
   const tile = (label: string, val: any, color?: string) => <div style={{ flex: "1 1 0", minWidth: 0, borderLeft: ti++ === 0 ? "none" : "1px solid #E5EAE6", padding: "8px 12px", display: "flex", flexDirection: "column", justifyContent: "center" }}><div className="muted" style={{ fontSize: 10.5, textTransform: "uppercase", letterSpacing: ".05em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</div><div style={{ fontWeight: 800, fontSize: 15, color: color || "inherit", whiteSpace: "nowrap" }}>{val}</div></div>;
   const mColor = m.margin < 0 ? "#B91C1C" : "#0E5C3A";
-  return <div className="card" style={{ padding: 12, marginTop: 10 }}>
+  return <div className="card moneySec" style={{ padding: 12, marginTop: 10 }}>
     <div className="rowflex"><b>Project control</b><span style={{ flex: 1 }} />
       <span className="muted" style={{ fontSize: 12 }}>Budget cost</span>
       <input type="number" style={{ width: 110 }} placeholder={m.budget_cost != null ? String(m.budget_cost) : "—"} value={budget} onChange={e => setBudget(e.target.value)} />
       <button className="btn ghost small" onClick={async () => { await api(`/api/jobs/${jobId}`, { method: "PATCH", body: { budget_cost: budget === "" ? null : Number(budget) } }); setBudget(""); onSaved && onSaved(); }}>Set</button></div>
-    <div style={{ display: "flex", gap: 0, marginTop: 8, alignItems: "stretch", border: "1px solid #E5EAE6", borderRadius: 10, overflow: "hidden" }}>
+    <div className="moneyTiles" style={{ display: "flex", gap: 0, marginTop: 8, alignItems: "stretch", border: "1px solid #E5EAE6", borderRadius: 10, overflow: "hidden" }}>
       {tile("Contract", money(m.contract))}
       {tile("Changes", money(m.change_orders))}
       {tile("Revised", money(m.revised))}
@@ -3807,9 +3807,9 @@ function MoneyStrip({ m, jobId, onSaved }: any) {
       {m.margin !== undefined && tile("Margin", money(m.margin), mColor)}
       {m.margin !== undefined && tile("Projected", m.projected_margin != null ? money(m.projected_margin) : "—", m.projected_margin != null && m.projected_margin < 0 ? "#B91C1C" : undefined)}
     </div>
-    {(m.cost_by_wo || []).length > 0 && <table style={{ marginTop: 8, width: "100%" }}><thead><tr><th>Work order</th><th>Status</th><th>Progress</th><th>Labor</th><th>Materials</th><th>Cost</th></tr></thead><tbody>
+    {(m.cost_by_wo || []).length > 0 && <div className="tblScroll"><table style={{ marginTop: 8, width: "100%" }}><thead><tr><th>Work order</th><th>Status</th><th>Progress</th><th>Labor</th><th>Materials</th><th>Cost</th></tr></thead><tbody>
       {m.cost_by_wo.map((w: any) => <tr key={w.id}><td>{w.display_no} — {w.title}</td><td>{w.status}</td><td>{w.percent_complete}%</td><td>{money(w.labor)}</td><td>{money(w.materials)}</td><td><b>{money(w.cost_total)}</b></td></tr>)}
-    </tbody></table>}
+    </tbody></table></div>}
   </div>;
 }
 function InspActions({ inspId, actions, findings, users, onDone }: any) {
@@ -4509,7 +4509,7 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) 
     {d.origin && <div className="crumbs"><span className="clickable" onClick={() => openLead && openLead(d.origin.lead_id)}>{d.origin.lead_no || "Lead"}: {d.origin.service_requested || "originating lead"}</span>{d.origin.proposal_id ? <span className="clickable" onClick={() => openLead && openLead(d.origin.lead_id)}>→ {d.origin.quote_no || "Proposal"} · {money(d.origin.proposal_total)} · {d.origin.proposal_status}</span> : <span className="muted">→ no signed proposal (manual / legacy win)</span>}<span>→ {j.project_no || "This project"}</span></div>}
     {j.special_instructions ? <div className="card" style={{ borderLeft: "4px solid #F59E0B", padding: "10px 14px", margin: "10px 0" }}><div className="rowflex"><b>Special instructions</b><span style={{ flex: 1 }} /><button className="btn ghost small" onClick={() => { const el = document.getElementById("instr-edit-" + id); if (el) el.style.display = el.style.display === "none" ? "" : "none"; }}>Edit</button></div><div style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{j.special_instructions}</div><div id={"instr-edit-" + id} style={{ display: "none", marginTop: 8 }}><textarea id={"instr-text-" + id} defaultValue={j.special_instructions} style={{ width: "100%", minHeight: 70 }} /><button className="btn small" style={{ marginTop: 6 }} onClick={async () => { const v = (document.getElementById("instr-text-" + id) as HTMLTextAreaElement).value; await api(`/api/jobs/${id}`, { method: "PATCH", body: { special_instructions: v } }); toast("Instructions saved ✓"); load(); }}>Save instructions</button></div></div> : null}
     {(() => { const PATH = JOB_STAGES.filter(st => st !== "ON_HOLD" && st !== "CANCELLED"); const eff = j.stage === "ON_HOLD" ? "IN_PROGRESS" : j.stage; const ci = PATH.indexOf(eff); const prev = ci > 0 ? PATH[ci - 1] : null; const next = ci >= 0 && ci < PATH.length - 1 ? PATH[ci + 1] : null; return (<>
-    <div className="path">{PATH.map((st, i) => <div key={st} className={`stage ${i < ci ? "done" : ""} ${st === eff ? "cur" : ""}`} onClick={() => stageTo(st)}>{i < ci ? "" : ""}{st.replaceAll("_", " ")}</div>)}</div>
+    <div className="path">{PATH.map((st, i) => <div key={st} className={`stage ${i < ci ? "done" : ""} ${st === eff ? "cur" : ""}`} onClick={() => stageTo(st)}>{i < ci ? "" : ""}{st.replaceAll("_", " ")}</div>)}</div><div className="stageCap">Stage {ci + 1} of {PATH.length} · <b>{eff.replaceAll("_", " ")}</b></div>
     <div className="rowflex" style={{ margin: "2px 0 6px" }}><span>{j.stage === "ON_HOLD" && <button className="btn ghost small" onClick={() => stageTo("IN_PROGRESS")}>▶ Resume work</button>}</span><span style={{ flex: 1 }} />{prev && <button className="btn ghost small" onClick={() => stageTo(prev)}>← Back: {prev.replaceAll("_", " ")}</button>}{next && <button className="btn small" onClick={() => stageTo(next)}>Next: {next.replaceAll("_", " ")} →</button>}{j.stage !== "ON_HOLD" && j.stage !== "CLOSED" && j.stage !== "CANCELLED" && <button className="btn ghost small" onClick={() => stageTo("ON_HOLD")}>Put on hold</button>}</div></>); })()}
     {(() => { const openInv = (d.invoices || []).find((x: any) => ["sent", "partially_paid"].includes(x.status)); const paidInv = (d.invoices || []).find((x: any) => x.status === "paid"); const docsMissing = (d.documents || []).filter((x: any) => x.status !== "received").length; const visits = d.site_visits || []; const vNext = visits.find((v: any) => v.status === "scheduled"); const vDone = visits.some((v: any) => v.status === "completed"); const openVisit = () => { const tmr = new Date(Date.now() + 86400000); setVisitPick({ date: tmr.toISOString().slice(0, 10), time: "09:00", assigned_to: "", notes: "" }); };
       const chips: any[] = [];
@@ -4545,7 +4545,7 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) 
     <div className="tabs" ref={tabsRef}><button className={tab === "overview" ? "on" : ""} onClick={() => setTab("overview")}>Overview & Paperwork</button><button className={tab === "workorders" ? "on" : ""} onClick={() => setTab("workorders")}>Work Orders</button><button className={tab === "crew" ? "on" : ""} onClick={() => setTab("crew")}>Crew & Time</button><button className={tab === "schedule" ? "on" : ""} onClick={() => setTab("schedule")}>Schedule ({d.schedule.length})</button><button className={tab === "feed" ? "on" : ""} onClick={() => setTab("feed")}>Feed & Notes</button></div>
     {tab === "workorders" && <JobWorkOrders jobId={id} users={users} />}
     {tab === "overview" && <div>
-      <div className="rowflex"><button className="btn small" onClick={() => setPacketOpen(true)}>Job packet — preview, send or download{j.packet_sent_at ? ` — last sent ${new Date(j.packet_sent_at).toLocaleDateString()}` : ""}</button>
+      <div className="rowflex pktRow"><button className="btn small" onClick={() => setPacketOpen(true)}>Job packet — preview, send or download{j.packet_sent_at ? ` — last sent ${new Date(j.packet_sent_at).toLocaleDateString()}` : ""}</button>
         <select value={j.invoice_status} onChange={async e => { await api(`/api/jobs/${id}`, { method: "PATCH", body: { invoice_status: e.target.value } }); load(); }} style={{ width: 200 }}><option value="not_ready">Invoice: not ready</option><option value="ready">Invoice: ready to send</option><option value="sent">Invoice: sent</option><option value="paid">Invoice: paid</option></select>
 </div>
       <MoneyStrip m={d.money} jobId={id} onSaved={load} />

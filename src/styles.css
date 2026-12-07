@@ -1818,3 +1818,31 @@ aside .sideFoot { border-top-color:var(--ds-line); }
 [data-theme="ops"] .modal.cxJob .path .stage, [data-theme="dark"] .modal.cxJob .path .stage { background: var(--ds-hover) !important; color: var(--ds-mut) !important; }
 [data-theme="ops"] .modal.cxJob .path .stage.done, [data-theme="dark"] .modal.cxJob .path .stage.done { background: rgba(34,197,94,.20) !important; color: #7BD8A8 !important; }
 [data-theme="ops"] .cx-vtoggle, [data-theme="dark"] .cx-vtoggle { background: var(--ds-hover) !important; }
+
+/* v157: project sheet — phone redesign (stepper, project control, invoice) */
+.stageCap { display: none; }
+@media (max-width: 700px) {
+  .modal.cxJob .path { gap: 3px; margin: 12px 0 6px; overflow: visible; }
+  .modal.cxJob .path .stage { height: 6px !important; min-height: 0; padding: 0 !important; font-size: 0 !important; line-height: 0; border-radius: 99px; flex: 1 1 0; }
+  .modal.cxJob .stageCap { display: block; font-size: 12px; color: var(--ds-mut); margin: 0 0 8px; letter-spacing: .02em; }
+  .modal.cxJob .stageCap b { color: var(--ds-ink); letter-spacing: .04em; }
+  .modal.cxJob .path + .rowflex { flex-wrap: wrap; gap: 8px; }
+  .modal.cxJob .path + .rowflex > span:empty { display: none; }
+  .modal.cxJob .path + .rowflex .btn { flex: 1 1 42%; white-space: nowrap; }
+  .modal.cxJob .tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .modal.cxJob .tabs::-webkit-scrollbar { display: none; }
+  .modal.cxJob .tabs button { white-space: nowrap; flex: none; }
+  .modal.cxJob .pktRow { flex-direction: column; align-items: stretch; }
+  .modal.cxJob .pktRow .btn { white-space: nowrap; font-size: 13.5px; }
+  .modal.cxJob .pktRow select { width: 100% !important; flex: none; }
+  .moneySec > .rowflex { flex-wrap: wrap; row-gap: 8px; }
+  .moneySec input[type="number"] { flex: 1 1 130px; width: auto !important; }
+  .moneyTiles { flex-wrap: wrap; }
+  .moneyTiles > div { flex: 1 1 25% !important; border-top: 1px solid #E5EAE6; padding: 8px 10px !important; }
+  .moneyTiles > div:nth-child(-n+4) { border-top: none; }
+  .moneyTiles > div > div:last-child { font-size: 14px !important; }
+  .tblScroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tblScroll table { min-width: 560px; }
+  .tblScroll td { white-space: nowrap; }
+  .tblScroll td:first-child { white-space: normal; min-width: 170px; }
+}
