@@ -594,7 +594,7 @@ function normDate(raw: string): string | null {
   m = raw.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
   return null;
 }
-export function scanWorkspace(ws: string, userId: string): { found: number; skipped: number } {
+export function scanWorkspace(ws: string, userId: string): { found: number; skipped: number; files_read: number } {
   const sources: { type: string; id: string; label: string; field: string; text: string; date: string; job_id?: string; client_name?: string }[] = [];
   const wos = db.prepare("SELECT w.*, j.project_no, c.name client_name FROM work_orders w JOIN jobs j ON j.id=w.job_id JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE w.workspace_id=?").all(ws) as any[];
   for (const w of wos) for (const f of ["title", "description", "notes"]) if (w[f]) sources.push({ type: "work_order", id: w.id, label: `${w.project_no} · WO: ${w.title}`, field: f, text: String(w[f]), date: String(w.completed_at || w.created_at || "").slice(0, 10), job_id: w.job_id, client_name: w.client_name });
@@ -602,6 +602,41 @@ export function scanWorkspace(ws: string, userId: string): { found: number; skip
   for (const n of notes) if (n.body) sources.push({ type: "note", id: n.id, label: n.project_no ? `${n.project_no} · note` : `Note (${n.entity_type})`, field: "body", text: String(n.body), date: String(n.created_at || "").slice(0, 10), client_name: n.client_name });
   const props = db.prepare("SELECT p.*, c.name client_name FROM proposals p JOIN leads l ON l.id=p.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE p.workspace_id=?").all(ws) as any[];
   for (const p of props) { const txt = (() => { try { return (JSON.parse(p.line_items || "[]") as any[]).map(i => i.name).join("; "); } catch { return ""; } })(); if (txt) sources.push({ type: "proposal", id: p.id, label: `Proposal #${p.number}`, field: "line_items", text: txt, date: String(p.created_at || "").slice(0, 10), client_name: p.client_name }); }
+  // v160: uploaded files — the extracted text of every readable attachment
+  // (PDF reports, Word docs, spreadsheets) becomes scannable evidence, one
+  // source per page so the proof snippet names its page.
+  let files_read = 0;
+  const atts = db.prepare(`SELECT a.*, COALESCE(j.project_no, j2.project_no, j3.project_no) proj, c.name client_name, f.id fac_id, f.name fac_name FROM attachments a
+    LEFT JOIN jobs j ON a.entity_type='job' AND j.id=a.entity_id
+    LEFT JOIN work_orders w ON a.entity_type='work_order' AND w.id=a.entity_id LEFT JOIN jobs j2 ON j2.id=w.job_id
+    LEFT JOIN inspections ins ON a.entity_type='inspection' AND ins.id=a.entity_id LEFT JOIN jobs j3 ON j3.id=ins.job_id
+    LEFT JOIN leads l ON l.id=COALESCE(j.lead_id, j2.lead_id, j3.lead_id) LEFT JOIN contacts c ON c.id=l.contact_id
+    LEFT JOIN cmp_facilities f ON a.entity_type='cmp_facility' AND f.id=a.entity_id
+    WHERE a.workspace_id=? AND a.extracted_text IS NOT NULL AND a.extracted_text<>''`).all(ws) as any[];
+  for (const a of atts) {
+    files_read++;
+    const base = a.proj ? `${a.proj} · File: ${a.orig_name || a.name}` : a.fac_name ? `${a.fac_name} · File: ${a.orig_name || a.name}` : `File: ${a.orig_name || a.name}`;
+    const segs = String(a.extracted_text).split(/\n@@PAGE:(\d+)@@\n?/);
+    if (segs.length === 1) sources.push({ type: "file", id: a.id, label: base, field: "file", text: segs[0], date: String(a.created_at || "").slice(0, 10), job_id: undefined, client_name: a.client_name, facility_id: a.fac_id || undefined } as any);
+    else for (let i = 1; i < segs.length; i += 2) sources.push({ type: "file", id: `${a.id}#p${segs[i]}`, label: base, field: `file p.${segs[i]}`, text: segs[i + 1] || "", date: String(a.created_at || "").slice(0, 10), job_id: undefined, client_name: a.client_name, facility_id: a.fac_id || undefined } as any);
+  }
+  // v160: inspection findings — item results, notes and corrective actions
+  // are compliance evidence too.
+  const insps = db.prepare("SELECT i.*, j.project_no, c.name client_name FROM inspections i JOIN work_orders w ON w.id=i.work_order_id JOIN jobs j ON j.id=w.job_id JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE i.workspace_id=?").all(ws) as any[];
+  for (const ins of insps) {
+    const sents: string[] = [];
+    if (ins.result) sents.push(`${ins.title} — inspection result: ${ins.result}.`);
+    try {
+      const snap = JSON.parse(ins.template_snapshot || "{}");
+      const items = (snap.sections || []).flatMap((s: any) => s.items || []);
+      const answers = JSON.parse(ins.answers || "{}");
+      for (const it of items) { const a = answers[it.key]; if (a && a.v) sents.push(`${it.label} — ${a.v}${a.note ? ": " + a.note : ""}.`); }
+    } catch { /* unparsed inspection — title/result still scanned */ }
+    if (ins.review_note) sents.push(String(ins.review_note));
+    if (sents.length) sources.push({ type: "inspection", id: ins.id, label: `${ins.project_no} · Inspection: ${ins.title}`, field: "findings", text: sents.join(" "), date: String(ins.decided_at || ins.created_at || "").slice(0, 10), job_id: ins.job_id, client_name: ins.client_name });
+  }
+  const acts = db.prepare("SELECT a.*, j.project_no, c.name client_name FROM inspection_actions a JOIN inspections i ON i.id=a.inspection_id JOIN work_orders w ON w.id=i.work_order_id JOIN jobs j ON j.id=w.job_id JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE a.workspace_id=?").all(ws) as any[];
+  for (const a of acts) sources.push({ type: "inspection_action", id: a.id, label: `${a.project_no} · Corrective action`, field: "label", text: `${a.label}${a.note ? " — " + a.note : ""}`, date: String(a.created_at || "").slice(0, 10), job_id: a.job_id, client_name: a.client_name });
   let found = 0, skipped = 0;
   for (const src of sources) {
     const sentences = src.text.split(/(?<=[.!?])\s+|\n+/).map(x => x.trim()).filter(Boolean);
@@ -615,8 +650,8 @@ export function scanWorkspace(ws: string, userId: string): { found: number; skip
         const hash = Buffer.from(src.id + "|" + sent).toString("base64").slice(0, 40);
         const dup = (db.prepare("SELECT id, extracted FROM cmp_extractions WHERE workspace_id=?").all(ws) as any[]).some(x => { try { return JSON.parse(x.extracted || "{}").hash === hash; } catch { return false; } });
         if (dup) { skipped++; continue; }
-        let facility_id: string | null = null;
-        if (src.client_name) { const cl = db.prepare("SELECT id FROM cmp_clients WHERE workspace_id=? AND LOWER(name)=LOWER(?)").get(ws, src.client_name) as any; if (cl) { const facs = db.prepare("SELECT id FROM cmp_facilities WHERE client_id=?").all(cl.id) as any[]; if (facs.length === 1) facility_id = facs[0].id; } }
+        let facility_id: string | null = (src as any).facility_id || null;
+        if (!facility_id && src.client_name) { const cl = db.prepare("SELECT id FROM cmp_clients WHERE workspace_id=? AND LOWER(name)=LOWER(?)").get(ws, src.client_name) as any; if (cl) { const facs = db.prepare("SELECT id FROM cmp_facilities WHERE client_id=?").all(cl.id) as any[]; if (facs.length === 1) facility_id = facs[0].id; } }
         const conf = (date ? 30 : 15) + (result ? 25 : 10) + (facility_id ? 30 : 10) + (tankM ? 15 : 5);
         const data = { kind: "signal", signal: label, comp_type: compType, tank_ref: tankM ? `Tank ${tankM[1]}` : "", event_type: isRepair ? "repair" : "test", result, date, facility_id, client_name: src.client_name || "", hash, source: { type: src.type, id: src.id, label: src.label, field: src.field }, snippet: sent.slice(0, 300) };
         db.prepare("INSERT INTO cmp_extractions (id,workspace_id,source_label,raw_text,extracted,status,created_by,created_at) VALUES (?,?,?,?,?,'pending',?,?)").run(uid("cex"), ws, `${src.label} — ${src.field}`, src.text.slice(0, 4000), JSON.stringify(data), userId, now());
@@ -624,7 +659,7 @@ export function scanWorkspace(ws: string, userId: string): { found: number; skip
       }
     }
   }
-  return { found, skipped };
+  return { found, skipped, files_read };
 }
 export function approveSignal(ws: string, userId: string, extractionId: string, facilityId?: string): any {
   const ex = db.prepare("SELECT * FROM cmp_extractions WHERE id=? AND workspace_id=?").get(extractionId, ws) as any;
