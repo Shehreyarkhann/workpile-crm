@@ -297,7 +297,18 @@ export function createInspection(ws: string, wo: any, actor: string, input: any)
 // result on the latest closed inspection set, block completion.
 export function inspectionGateForWO(ws: string, woId: string): { blocked: boolean; open: number; failed: number; actions_open: number } {
   const open = Number((db.prepare("SELECT COUNT(*) c FROM inspections WHERE workspace_id=? AND work_order_id=? AND status IN ('scheduled','in_progress','submitted')").get(ws, woId) as any).c);
-  const failed = Number((db.prepare("SELECT COUNT(*) c FROM inspections WHERE workspace_id=? AND work_order_id=? AND status='closed' AND result='failed'").get(ws, woId) as any).c);
+  // A failure is resolved when a re-inspection in its chain passes: walk the
+  // reinspection_of links backwards from every passed inspection and mark its
+  // ancestors cleared. A failed inspection with no passing successor still blocks.
+  const rows = db.prepare("SELECT id, result, status, reinspection_of FROM inspections WHERE workspace_id=? AND work_order_id=?").all(ws, woId) as any[];
+  const cleared = new Set<string>();
+  for (const r of rows) {
+    if (r.status === "closed" && r.result === "passed") {
+      let cur = r.reinspection_of as string | null;
+      while (cur && !cleared.has(cur)) { cleared.add(cur); cur = (rows.find(x => x.id === cur) || {}).reinspection_of || null; }
+    }
+  }
+  const failed = rows.filter(r => r.status === "closed" && r.result === "failed" && !cleared.has(r.id)).length;
   const actions_open = Number((db.prepare("SELECT COUNT(*) c FROM inspection_actions a JOIN inspections i ON i.id=a.inspection_id WHERE a.workspace_id=? AND i.work_order_id=? AND a.status='open'").get(ws, woId) as any).c);
   return { blocked: open > 0 || failed > 0 || actions_open > 0, open, failed, actions_open };
 }
