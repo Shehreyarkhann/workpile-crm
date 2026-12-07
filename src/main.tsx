@@ -2295,19 +2295,27 @@ function JobFiles({ jobId }: any) {
       <div className="photoGrid">{photos.map(f => <figure key={f.id} className="photoCell"><a href={`/api/attachments/${f.id}/download?inline=1`} target="_blank" rel="noreferrer"><img src={`/api/attachments/${f.id}/download?inline=1`} alt={f.name} loading="lazy" /></a><figcaption><span className="photoName">{f.name}</span><button className="btn ghost small" style={{ padding: "0 5px" }} onClick={() => del(f.id)}>✕</button></figcaption></figure>)}</div>}
     <div className="rowflex"><label className="btn ghost small" style={{ cursor: "pointer" }}>Add photo<input type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} /></label></div>
     <h4 style={{ marginTop: 16 }}>Job assets <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>permits, manifests, equipment docs, signed paperwork</span></h4>
-    {assets.map(f => <div key={f.id} className="rowflex" style={{ padding: "4px 0" }}><a href={`/api/attachments/${f.id}/download`}>{f.name}</a><span className="muted">{Math.max(1, Math.round(f.size / 1024))} KB · {dt(f.created_at)}</span><span style={{ flex: 1 }} /><button className="btn ghost small" onClick={() => del(f.id)}>Delete</button></div>)}
+    {assets.map(f => <div key={f.id} className="rowflex" style={{ padding: "4px 0" }}><a href={`/api/attachments/${f.id}/download`}>{f.name}</a><span className="muted">{Math.max(1, Math.round(f.size / 1024))} KB · {dt(f.created_at)}</span><ReadChip f={f} /><span style={{ flex: 1 }} /><button className="btn ghost small" onClick={() => del(f.id)}>Delete</button></div>)}
     {assets.length === 0 && <p className="muted" style={{ margin: "4px 0" }}>No files yet.</p>}
     <div className="rowflex"><label className="btn ghost small" style={{ cursor: "pointer" }}>Add file<input type="file" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} /></label>{msg && <span className="ok">{msg}</span>}</div>
   </div>);
 }
 
+function ReadChip({ f }: any) {
+  if (!f || !f.extract_status) return null;
+  if (f.extract_status === "ok") return <span className="tinyBadge" style={{ background: "#dcfce7", color: "#166534" }} title="This file's text was extracted — the compliance scan can mine it">{f.extract_method === "ocr" ? "Read · OCR" : "Read"}</span>;
+  if (f.extract_status === "empty") return <span className="tinyBadge" style={{ background: "#fef3c7", color: "#92400e" }} title="No readable text found in this file">No readable text</span>;
+  if (f.extract_status === "unsupported") return <span className="tinyBadge" style={{ background: "#f1f5f9", color: "#64748b" }} title="This file type can't be read yet">Can't be read</span>;
+  if (f.extract_status === "error") return <span className="tinyBadge" style={{ background: "#fee2e2", color: "#991b1b" }}>Read failed</span>;
+  return null;
+}
 function AttachmentsPanel({ entityType, entityId }: any) {
   const [files, setFiles] = useState<any[]>([]); const [msg, setMsg] = useState("");
   const load = () => { api(`/api/attachments?entity_type=${entityType}&entity_id=${entityId}`).then(setFiles).catch(() => {}); };
   useEffect(load, [entityId]);
   const upload = (f: File) => { const r = new FileReader(); r.onload = async () => { try { const b64 = String(r.result || "").split(",")[1] || ""; await api("/api/attachments", { method: "POST", body: { entity_type: entityType, entity_id: entityId, name: f.name, mime: f.type || "application/octet-stream", data_base64: b64 } }); setMsg("Uploaded ✓"); load(); } catch (e: any) { setMsg(e.message); } }; r.readAsDataURL(f); };
   return (<div className="card" style={{ marginTop: 12 }}><h3 style={{ marginTop: 0 }}>Attachments</h3>
-    {files.map(f => <div key={f.id} className="rowflex" style={{ padding: "4px 0" }}><a href={`/api/attachments/${f.id}/download`}>{f.name}</a><span className="muted">{Math.max(1, Math.round(f.size / 1024))} KB · {dt(f.created_at)}</span><span style={{ flex: 1 }} /><button className="btn ghost small" onClick={async () => { await api(`/api/attachments/${f.id}`, { method: "DELETE" }); load(); }}>Delete</button></div>)}
+    {files.map(f => <div key={f.id} className="rowflex" style={{ padding: "4px 0" }}><a href={`/api/attachments/${f.id}/download`}>{f.name}</a><span className="muted">{Math.max(1, Math.round(f.size / 1024))} KB · {dt(f.created_at)}</span><ReadChip f={f} /><span style={{ flex: 1 }} /><button className="btn ghost small" onClick={async () => { await api(`/api/attachments/${f.id}`, { method: "DELETE" }); load(); }}>Delete</button></div>)}
     {files.length === 0 && <p className="muted" style={{ margin: "4px 0" }}>No files yet — permits, manifests, photos from the field live here (object storage, not email threads).</p>}
     <div className="rowflex"><label className="btn ghost small" style={{ cursor: "pointer" }}>+ Upload file<input type="file" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} /></label>{msg && <span className="ok">{msg}</span>}</div></div>);
 }
