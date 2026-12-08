@@ -5941,10 +5941,18 @@ function CmpObRow({ o, goFac, canEdit, setMsg, after }: any) {
   </div>);
 }
 
+function CmpChangesWidget({ goFac }: any) {
+  const [rows, setRows] = useState<any[]>([]);
+  useEffect(() => { api("/api/compliance/changes").then(setRows).catch(() => {}); }, []);
+  if (!rows.length) return null;
+  return (<div className="cxCard"><div className="cxCardH"><div className="secLabel">Asset changes — adds, updates & removals across all facilities</div></div>
+    {rows.slice(0, 8).map((ch: any) => <div key={ch.id} className="cxRow" style={{ fontSize: 13, cursor: ch.facility_id ? "pointer" : "default" }} onClick={() => ch.facility_id && goFac(ch.facility_id)}><span className="tinyBadge" style={{ background: ch.action === "delete" ? "#fee2e2" : ch.action === "create" ? "#dcfce7" : "#f1f5f9", color: ch.action === "delete" ? "#991b1b" : ch.action === "create" ? "#166534" : "#475569", textTransform: "uppercase", marginRight: 7 }}>{ch.action}</span><b>{ch.entity_label}</b> — {ch.summary}<div className="muted">{ch.facility_name || ""}{ch.actor_name ? " · " + ch.actor_name : ""} · {cmpD(String(ch.created_at || "").slice(0, 10))}</div></div>)}
+  </div>);
+}
 function CmpDash({ ov, setMsg, goFac, canEdit, reload, setTab }: any) {
-  const [widgets, setWidgets] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("wp_cmp_widgets") || "null") || ["attention", "fixes", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries"]; } catch { return ["attention", "fixes", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries"]; } });
+  const [widgets, setWidgets] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("wp_cmp_widgets") || "null") || ["attention", "fixes", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries", "changes"]; } catch { return ["attention", "fixes", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries", "changes"]; } });
   const [custom, setCustom] = useState(false);
-  const WDEF: [string, string][] = [["attention", "Needs attention"], ["fixes", "Fixes in flight"], ["due", "Due in 60 days"], ["facilities", "Facilities"], ["proposals", "Open proposals"], ["counties", "County board"], ["repairs", "Repairs"], ["activity", "Recent activity"], ["expiries", "Filings & expiries"]];
+  const WDEF: [string, string][] = [["attention", "Needs attention"], ["fixes", "Fixes in flight"], ["due", "Due in 60 days"], ["facilities", "Facilities"], ["proposals", "Open proposals"], ["counties", "County board"], ["repairs", "Repairs"], ["activity", "Recent activity"], ["expiries", "Filings & expiries"], ["changes", "Asset changes"]];
   const toggleW = (k: string) => { const n = widgets.includes(k) ? widgets.filter(x => x !== k) : [...widgets, k]; setWidgets(n); localStorage.setItem("wp_cmp_widgets", JSON.stringify(n)); };
   if (!ov) return <div className="card" style={{ marginTop: 14 }}>Loading…</div>;
   if (!ov.facilities.length) return (<div className="card" style={{ marginTop: 14 }}><b>No compliance data yet.</b><p className="muted" style={{ fontSize: 13 }}>Load the sample portfolio to see the module working, or add your first client and facility in the Facilities tab.</p><button className="btn primary" onClick={async () => { await api("/api/compliance/seed-demo", { method: "POST", body: {} }); setMsg("Sample portfolio loaded."); reload(); }}>Load sample data</button></div>);
@@ -5960,6 +5968,7 @@ function CmpDash({ ov, setMsg, goFac, canEdit, reload, setTab }: any) {
       {widgets.includes("counties") && <div className="cxCard"><div className="cxCardH"><div className="secLabel">Counties</div></div>{(ov.counties || []).map((c: any) => <div key={c.county} className="cxRow rowflex" style={{ justifyContent: "space-between", fontSize: 13 }}><span><b>{c.county}</b> <span className="muted">· {c.facilities} facilit{c.facilities === 1 ? "y" : "ies"}</span></span><span className="rowflex" style={{ gap: 10 }}><b style={{ fontVariantNumeric: "tabular-nums" }}>{c.compliance_pct}%</b>{c.overdue + c.failed > 0 && <span className="cmpPill" data-s="failed"><i />{c.overdue + c.failed} open</span>}</span></div>)}</div>}
       {widgets.includes("repairs") && <div className="cxCard"><div className="cxCardH"><div className="secLabel">Latest repairs</div></div>{ov.recent_repairs.length ? ov.recent_repairs.slice(0, 6).map((e: any) => <div key={e.id} className="cxRow" style={{ fontSize: 13, cursor: "pointer" }} onClick={() => goFac(e.facility_id)}><b>{cmpD(e.event_date)}</b> · {e.facility_name} · {e.tank_label} — {e.component_label}<div className="muted">{e.description}</div></div>) : <div className="cxEmpty">No repairs logged yet.</div>}</div>}
       {widgets.includes("expiries") && <div className="cxCard"><div className="cxCardH"><div className="secLabel">Registration & permit expiries</div></div>{(ov.expiries || []).length ? ov.expiries.map((o: any) => <CmpObRow key={o.id} o={o} goFac={goFac} canEdit={canEdit} setMsg={setMsg} after={reload} />) : <div className="cxEmpty">No facility filings on file.</div>}</div>}
+      {widgets.includes("changes") && <CmpChangesWidget goFac={goFac} />}
       {widgets.includes("activity") && <div className="cxCard"><div className="cxCardH"><div className="secLabel">Recent activity</div></div>{(ov.activity || []).map((e: any) => <div key={e.id} className="cxRow" style={{ fontSize: 13, cursor: "pointer" }} onClick={() => e.facility_id && goFac(e.facility_id)}><b>{cmpD(e.event_date)}</b> · {e.facility_name} · {e.tank_label || ""} {e.component_label || ""} — <span style={{ textTransform: "capitalize" }}>{e.event_type}</span>{e.result ? ` (${e.result})` : ""}<div className="muted">{e.description}</div></div>)}</div>}
     </div>
     {widgets.includes("facilities") && <div className="cxCard" style={{ marginTop: 12, padding: "16px 10px" }}><div className="cxCardH" style={{ padding: "0 8px" }}><div className="secLabel">Facilities</div><span className="muted" style={{ fontSize: 12 }}>{ov.facilities.length} sites</span></div><div style={{ overflowX: "auto" }}><table className="cxTable"><thead><tr><th>Facility</th><th>Client</th><th>County</th><th style={{ textAlign: "center" }}>Tanks</th><th>Compliance</th><th>Status</th></tr></thead><tbody>{ov.facilities.map((f: any) => <tr key={f.id} onClick={() => goFac(f.id)} style={{ cursor: "pointer" }}><td><b>{f.name}</b><div className="muted" style={{ fontSize: 12 }}>{f.city}</div></td><td>{f.client_name}</td><td>{f.county}</td><td style={{ textAlign: "center", fontVariantNumeric: "tabular-nums" }}>{f.tanks}</td><td><CmpBar pct={f.compliance_pct} /></td><td>{f.counts.failed ? <span className="cmpPill" data-s="failed"><i />{f.counts.failed} failed</span> : f.counts.overdue ? <span className="cmpPill" data-s="overdue"><i />{f.counts.overdue} overdue</span> : f.counts.due_soon ? <span className="cmpPill" data-s="due_soon"><i />{f.counts.due_soon} due soon</span> : <span className="cmpPill" data-s="compliant"><i />On track</span>}</td></tr>)}</tbody></table></div></div>}
@@ -6048,12 +6057,17 @@ function dgSlot(c: any, used: Set<string>): string {
 }
 const DG_POS_UST: Record<string, [number, number]> = { spill_bucket: [190, 76], overfill: [224, 138], atg: [62, 32], sump_turbine: [352, 102], sump_alt: [318, 102], stp: [384, 118], alld: [470, 98], piping: [522, 98], dispenser: [620, 48], dispenser_sump: [620, 106], sensor: [330, 214], cathodic: [94, 212], catch_basin: [548, 78], tank: [432, 206], other: [250, 248] };
 const DG_POS_AST: Record<string, [number, number]> = { spill_bucket: [176, 196], overfill: [198, 102], atg: [62, 56], sump_turbine: [352, 232], sump_alt: [318, 232], stp: [384, 232], alld: [470, 244], piping: [522, 244], dispenser: [620, 192], dispenser_sump: [620, 236], sensor: [330, 212], cathodic: [94, 260], catch_basin: [556, 236], tank: [432, 198], other: [250, 272] };
-function CmpTankDrawing({ tank, pins }: any) {
+function CmpTankDrawing({ tank, pins, mode }: any) {
   const col = (s: string) => (CMP_ST[s] || CMP_ST.compliant).c;
   const ast = String(tank.tank_type || "UST").toUpperCase() === "AST";
   const L = "#85958A", M = "#5B6B62";
+  const pinFill = (c: any) => {
+    if (mode === "coverage") return c.covered ? "#0E5C3A" : "#F59E0B";
+    if (mode === "activity") { const la = c.work?.last_activity; if (!la) return "#CBD5E1"; const days = (Date.now() - Date.parse(la)) / 86400000; return days <= 90 ? "#0E5C3A" : days <= 365 ? "#64748B" : "#F59E0B"; }
+    return col(c.status);
+  };
   const pin = (p: any) => (<g key={p.c.id} onClick={p.go} style={{ cursor: "pointer" }}>
-    <circle cx={p.x} cy={p.y} r={13} fill={col(p.c.status)} stroke="#fff" strokeWidth={2.5} />
+    <circle cx={p.x} cy={p.y} r={13} fill={pinFill(p.c)} stroke="#fff" strokeWidth={2.5} />
     <text x={p.x} y={p.y + 4} textAnchor="middle" fontSize={11.5} fontWeight={800} fill="#fff" style={{ pointerEvents: "none" }}>{p.n}</text>
   </g>);
   return (<svg className="dgSvg" viewBox="0 0 720 300" role="img" aria-label={(ast ? "Above-ground" : "Underground") + " tank diagram"}>
@@ -6106,17 +6120,45 @@ function CmpTankDrawing({ tank, pins }: any) {
     {pins.map(pin)}
   </svg>);
 }
+function CmpSitePlan({ tree, mode }: any) {
+  const col = (s: string) => (CMP_ST[s] || CMP_ST.compliant).c;
+  return (<div style={{ border: "1px solid var(--ds-line)", borderRadius: 12, padding: "10px 12px", margin: "10px 0 4px", background: "var(--ds-hover)" }}>
+    <div className="muted" style={{ fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 8 }}>Site plan — top view</div>
+    <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+      {(tree.tanks || []).map((t: any) => {
+        const cov = (t.components || []).filter((c: any) => c.covered).length;
+        const lastAct = (t.components || []).map((c: any) => c.work?.last_activity).filter(Boolean).sort().slice(-1)[0];
+        return (<div key={t.id} style={{ minWidth: 148, flex: "1 1 148px", maxWidth: 230, border: `2px solid ${col(t.status)}`, borderRadius: 10, padding: "8px 10px", background: "var(--card)" }}>
+          <div style={{ fontWeight: 800, fontSize: 13 }}>{t.label}</div>
+          <div className="muted" style={{ fontSize: 12 }}>{String(t.tank_type || "UST").toUpperCase()} · {Number(t.capacity_gal).toLocaleString()} gal · {t.components.length} components</div>
+          {mode === "coverage" && <div style={{ fontSize: 12, fontWeight: 700, color: cov === t.components.length && t.components.length ? "#0E5C3A" : "#B45309" }}>{cov} of {t.components.length} covered by contract</div>}
+          {mode === "activity" && <div className="muted" style={{ fontSize: 12 }}>Last activity {lastAct ? cmpD(lastAct) : "— none recorded"}</div>}
+          {mode !== "coverage" && mode !== "activity" && <div style={{ fontSize: 12, fontWeight: 700, color: col(t.status) }}>{DG_WORD[t.status]} · {t.pct}% compliant</div>}
+        </div>);
+      })}
+      <div style={{ minWidth: 148, flex: "1 1 148px", maxWidth: 230, border: "2px dashed var(--ds-line)", borderRadius: 10, padding: "8px 10px", background: "var(--card)" }}>
+        <div style={{ fontWeight: 800, fontSize: 13 }}>Facility filings</div>
+        <div className="muted" style={{ fontSize: 12 }}>{(tree.facility_obligations || []).length} permits & filings{(tree.facility_covered_by || []).length ? " · covered by " + tree.facility_covered_by.join(", ") : ""}</div>
+      </div>
+    </div>
+  </div>);
+}
 function CmpDiagram({ tree, openTanks, onToggleTank, onJump }: any) {
   const counts = tree.counts || {};
+  const [mode, setMode] = useState("system");
   const go = (tid: string, cid: string) => onJump(tid, cid);
   const col = (s: string) => (CMP_ST[s] || CMP_ST.compliant).c;
+  const LEGEND: Record<string, string> = { system: "Pin color = live compliance status of that component.", coverage: "Green pin = covered by an active contract · amber = not covered by any active contract.", activity: "Green = worked in the last 90 days · slate = within a year · amber = untouched over a year · gray = no work recorded." };
   return (<div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}>
     <div className="rowflex" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
       <div className="secLabel">Facility diagram — every tank & component at this site</div>
+      <span className="segPills" role="tablist" aria-label="Diagram view">{[["system", "System"], ["coverage", "Coverage"], ["activity", "Activity"]].map(([k, lbl]) => <button key={k} className={mode === k ? "on" : ""} onClick={() => setMode(k)}>{lbl}</button>)}</span>
+    </div>
+    <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{LEGEND[mode]}</div>
+    <CmpSitePlan tree={tree} mode={mode} />
       <div className="rowflex" style={{ gap: 12, fontSize: 12, flexWrap: "wrap" }}>
         {[["failed", counts.failed || 0], ["overdue", counts.overdue || 0], ["due_soon", counts.due_soon || 0], ["compliant", counts.compliant || 0]].map(([s, n]: any) => <span key={s} style={{ display: "inline-flex", alignItems: "center", gap: 5, color: col(s), fontWeight: 700 }}><span style={{ width: 8, height: 8, borderRadius: 99, background: col(s), display: "inline-block" }} />{n} {s === "failed" ? "repair needed" : s === "due_soon" ? "due soon" : s}</span>)}
       </div>
-    </div>
     {(tree.facility_obligations || []).length > 0 && <div className="dgFilings">{tree.facility_obligations.map((o: any) => <span key={o.id} className="dgFileNode" style={{ borderLeftColor: col(o.status) }}><b>{o.name}</b><span className="muted"> · {o.status === "compliant" ? "next " + cmpD(o.next_due) : DG_WORD[o.status] + (o.next_due ? " · " + cmpD(o.next_due) : "")}</span></span>)}</div>}
     {tree.tanks.map((t: any) => {
       const ast = String(t.tank_type || "UST").toUpperCase() === "AST";
@@ -6133,7 +6175,7 @@ function CmpDiagram({ tree, openTanks, onToggleTank, onJump }: any) {
           <span style={{ fontSize: 11.5, fontWeight: 800, color: col(t.status), textTransform: "uppercase", letterSpacing: ".04em" }}>{DG_WORD[t.status] || ""}</span>
           <b style={{ fontSize: 13 }}>{t.pct}% compliant</b>
         </div>
-        <div className="dgSvgWrap" onClick={() => onToggleTank(t.id)}><CmpTankDrawing tank={t} pins={pins} /></div>
+        <div className="dgSvgWrap" onClick={() => onToggleTank(t.id)}><CmpTankDrawing tank={t} pins={pins} mode={mode} /></div>
         {!open && <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>Tap the tank to open its component schedule and full detail.</div>}
         {open && <div className="dgSched">
           {pins.map(p => (<div key={p.c.id} className="dgSchedRow" onClick={(e: any) => p.go(e)} title="Jump to this component's detail">
@@ -6144,6 +6186,7 @@ function CmpDiagram({ tree, openTanks, onToggleTank, onJump }: any) {
               <span style={{ fontSize: 12.5, display: "block", marginTop: 1, fontWeight: p.c.status === "failed" || p.c.status === "overdue" ? 700 : 500, color: p.c.status === "failed" || p.c.status === "overdue" ? "#B91C1C" : p.c.status === "due_soon" ? "#B45309" : "inherit" }}>{p.c.action}</span>
               {p.c.action_detail ? <span className="muted" style={{ fontSize: 12, display: "block" }}>{String(p.c.action_detail).slice(0, 140)}</span> : null}
               {p.c.last_repair ? <span className="muted" style={{ fontSize: 12, display: "block" }}>Last repair {cmpD(p.c.last_repair.event_date)} — {String(p.c.last_repair.description || "").slice(0, 110)}</span> : null}
+              <span className="muted" style={{ fontSize: 12, display: "block" }}>{p.c.covered ? <span style={{ color: "#0E5C3A", fontWeight: 700 }}>Covered by {p.c.covered_by.join(", ")}</span> : <span style={{ color: "#B45309", fontWeight: 700 }}>Not covered by an active contract</span>} · {p.c.work?.events || 0} records{p.c.work?.fixes?.length ? " · fix: " + String(p.c.work.fixes[0].stage).replace(/_/g, " ") : ""}{p.c.work?.last_activity ? " · last activity " + cmpD(p.c.work.last_activity) : ""}</span>
             </span>
           </div>))}
         </div>}
@@ -6179,6 +6222,54 @@ function CmpSyncPanel({ related }: any) {
     </div>}
     {(related.timeline || []).length > 0 && <div style={{ marginTop: 10 }}><div className="muted" style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em" }}>Latest activity at this facility</div>
       <div style={{ marginTop: 4 }}>{related.timeline.map((t: any, i: number) => <div key={i} className="rowflex" style={{ gap: 8, padding: "4px 0", fontSize: 13, alignItems: "flex-start" }}><span style={{ width: 8, height: 8, borderRadius: 99, background: toneC[t.tone] || toneC.info, marginTop: 5, flexShrink: 0 }} /><span style={{ flex: 1 }}>{t.text}{t.on_label ? <span className="muted"> · on {t.on_label}</span> : ""}</span><span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{cmpD(t.date)}</span></div>)}</div>
+    </div>}
+  </div>);
+}
+const CMP_COVERS: [string, string][] = [["facility", "Facility-wide — permits & filings"], ["tank", "Tank vessel"], ["sump", "Sumps"], ["catch_basin", "Catch basin"], ["atg", "ATG / monitoring"], ["alld", "ALLD"], ["spill_bucket", "Spill bucket"], ["overfill", "Overfill devices"], ["cathodic", "Cathodic protection"], ["sensor", "Sensors"], ["piping", "Piping / lines"], ["dispenser", "Dispensers"], ["stp", "Turbine pumps"], ["other", "Other"]];
+function CmpContracts({ tree, clients, canEdit, facId, load, setMsg }: any) {
+  const [form, setForm] = useState<any>(null);
+  const contracts = tree.contracts || [];
+  const stCol: Record<string, string> = { active: "#0E5C3A", expiring: "#B45309", expired: "#DC2626", scheduled: "#64748B", ended: "#94A3B8" };
+  const stWord: Record<string, string> = { active: "Active", expiring: "Expiring", expired: "Expired", scheduled: "Scheduled", ended: "Ended" };
+  const toggleCover = (k: string) => setForm((f: any) => ({ ...f, covers: (f.covers || []).includes(k) ? f.covers.filter((x: string) => x !== k) : [...(f.covers || []), k] }));
+  const save = async () => { await api("/api/compliance/contracts", { method: "POST", body: { ...form, facility_id: facId } }); setMsg("Contract added — its coverage now shows on the diagrams and component records."); setForm(null); load(); };
+  const end = async (c: any) => { if (!confirm("End \u201C" + c.title + "\u201D? Its coverage stops immediately; the contract stays in the record.")) return; await api(`/api/compliance/contracts/${c.id}/end`, { method: "POST", body: {} }); setMsg("Contract ended."); load(); };
+  return (<div className="card" style={{ marginTop: 12 }}>
+    <div className="rowflex" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+      <div className="secLabel">Contracts & coverage — who covers what at this facility</div>
+      {canEdit && !form && <button className="btn ghost small" onClick={() => setForm({ title: "", client_id: tree.client?.id || "", scope: "", covers: [], starts_on: "", ends_on: "", annual_value: "" })}>Add contract</button>}
+    </div>
+    {contracts.length === 0 && !form && <p className="muted" style={{ margin: "6px 0 2px", fontSize: 13 }}>No contracts recorded yet. Add each agreement that covers this facility — different scopes can sit with different clients at the same time, and coverage flows straight into the diagrams.</p>}
+    {contracts.map((c: any) => <div key={c.id} style={{ borderTop: "1px solid var(--ds-line)", padding: "9px 0" }}>
+      <div className="rowflex" style={{ gap: 8, flexWrap: "wrap" }}>
+        <b style={{ fontSize: 14 }}>{c.title}</b>
+        <span style={{ fontSize: 11, fontWeight: 800, color: stCol[c.derived_status] || "#64748B", textTransform: "uppercase", letterSpacing: ".04em" }}>{stWord[c.derived_status] || c.derived_status}{c.derived_status === "expiring" && c.days_left != null ? ` · ${c.days_left}d left` : ""}</span>
+        <span className="muted" style={{ fontSize: 12.5 }}>{c.client_name}</span>
+        <span className="muted" style={{ fontSize: 12.5 }}>{c.starts_on ? cmpD(c.starts_on) : "—"} → {c.ends_on ? cmpD(c.ends_on) : "open-ended"}</span>
+        {Number(c.annual_value) > 0 && <span className="muted" style={{ fontSize: 12.5 }}>{CMP_MONEY(c.annual_value)}/yr</span>}
+        <span style={{ flex: 1 }} />
+        {canEdit && c.derived_status !== "ended" && <button className="btn ghost small" onClick={() => end(c)}>End contract</button>}
+      </div>
+      {c.scope ? <div style={{ fontSize: 13, marginTop: 3 }}>{c.scope}</div> : null}
+      <div className="rowflex" style={{ gap: 5, flexWrap: "wrap", marginTop: 5 }}>{(c.covers || []).map((k: string) => <span key={k} className="tinyBadge" style={{ background: "#dcfce7", color: "#166534" }}>{(CMP_COVERS.find(x => x[0] === k) || [k, k])[1]}</span>)}{(c.covers || []).length === 0 && <span className="muted" style={{ fontSize: 12 }}>No coverage areas listed</span>}</div>
+    </div>)}
+    {form && <div style={{ borderTop: "1px solid var(--ds-line)", paddingTop: 10, marginTop: 4 }}>
+      <div className="rowflex" style={{ gap: 6, flexWrap: "wrap" }}>
+        <input placeholder="Contract title (e.g. Full-service compliance agreement)" style={{ flex: "1 1 260px" }} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} />
+        <select style={{ width: 230 }} value={form.client_id} onChange={e => setForm({ ...form, client_id: e.target.value })}>{clients.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+      </div>
+      <textarea placeholder="Scope — what this contract covers, terms, exclusions…" style={{ width: "100%", marginTop: 6, minHeight: 56 }} value={form.scope} onChange={e => setForm({ ...form, scope: e.target.value })} />
+      <div className="rowflex" style={{ gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+        <label className="muted" style={{ fontSize: 12.5 }}>Starts <input type="date" style={{ width: 150 }} value={form.starts_on} onChange={e => setForm({ ...form, starts_on: e.target.value })} /></label>
+        <label className="muted" style={{ fontSize: 12.5 }}>Ends <input type="date" style={{ width: 150 }} value={form.ends_on} onChange={e => setForm({ ...form, ends_on: e.target.value })} /></label>
+        <label className="muted" style={{ fontSize: 12.5 }}>Value $/yr <input type="number" min="0" style={{ width: 110 }} value={form.annual_value} onChange={e => setForm({ ...form, annual_value: e.target.value })} /></label>
+      </div>
+      <div className="muted" style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em", marginTop: 8 }}>Covers</div>
+      <div className="rowflex" style={{ gap: 6, flexWrap: "wrap", marginTop: 4 }}>{CMP_COVERS.map(([k, lbl]) => <button key={k} type="button" className="btn small" style={(form.covers || []).includes(k) ? { background: "#0E5C3A", color: "#fff", borderColor: "#0E5C3A" } : { background: "transparent" }} onClick={() => toggleCover(k)}>{lbl}</button>)}</div>
+      <div className="rowflex" style={{ gap: 6, marginTop: 10 }}>
+        <button className="btn small" disabled={!form.title.trim() || !form.client_id} onClick={save}>Save contract</button>
+        <button className="btn ghost small" onClick={() => setForm(null)}>Cancel</button>
+      </div>
     </div>}
   </div>);
 }
@@ -6220,9 +6311,20 @@ function CmpFacilityDetail({ facId, setMsg, canEdit }: any) {
       </div>}
       <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>The facility keeps one continuous record — tanks, due dates, tests, repairs and synced work stay put; only the holding client changes, and the transfer is written into the facility's history.</div>
     </div>
+    <CmpContracts tree={tree} clients={clients} canEdit={canEdit} facId={facId} load={load} setMsg={setMsg} />
     <CmpDiagram tree={tree} openTanks={openTanks} onToggleTank={toggleTank} onJump={jumpToComp} />
     {(tree.facility_obligations || []).length > 0 && <div style={{ borderTop: "1px solid var(--ds-line)", marginTop: 12, paddingTop: 10 }}><div className="secLabel">Facility filings & renewals</div>{tree.facility_obligations.map(obLine)}</div>}
     {related && <CmpSyncPanel related={related} />}
+    {related?.files?.length > 0 && <div className="card" style={{ marginTop: 12 }}>
+      <div className="secLabel">Reports & files — everything on record for this facility</div>
+      <div style={{ marginTop: 6 }}>{related.files.map((f: any) => <div key={f.id} className="rowflex" style={{ gap: 8, padding: "4px 0", fontSize: 13, flexWrap: "wrap" }}><a href={`/api/attachments/${f.id}/download`}>{f.name}</a><span className="tinyBadge" style={{ background: "#f1f5f9", color: "#475569" }}>{f.via}</span><ReadChip f={f} /><span className="muted">{Math.max(1, Math.round((f.size || 0) / 1024))} KB · {cmpD(String(f.created_at || "").slice(0, 10))}</span></div>)}</div>
+      {(related.checklist_runs || []).length > 0 && <div style={{ marginTop: 8 }}><div className="muted" style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em" }}>Checklist runs</div>{related.checklist_runs.map((r: any) => <div key={r.id} className="rowflex" style={{ gap: 8, padding: "3px 0", fontSize: 13 }}><span className="cmpPill" data-s={r.result === "pass" ? "compliant" : "failed"}>{r.result}</span><span className="muted">{r.failed_items || 0} failed items · {cmpD(String(r.completed_at || "").slice(0, 10))}</span></div>)}</div>}
+      <div style={{ marginTop: 8 }}><a className="btn ghost small" href={`/api/compliance/facilities/${facId}/packet`} target="_blank" rel="noreferrer">Audit packet (print)</a></div>
+    </div>}
+    {(tree.changes || []).length > 0 && <div className="card" style={{ marginTop: 12 }}>
+      <div className="secLabel">Changes & history — every add, update and removal on this record</div>
+      <div style={{ marginTop: 6 }}>{tree.changes.map((ch: any) => <div key={ch.id} className="rowflex" style={{ gap: 8, padding: "4px 0", fontSize: 13, alignItems: "flex-start" }}><span className="tinyBadge" style={{ background: ch.action === "delete" ? "#fee2e2" : ch.action === "create" ? "#dcfce7" : "#f1f5f9", color: ch.action === "delete" ? "#991b1b" : ch.action === "create" ? "#166534" : "#475569", textTransform: "uppercase" }}>{ch.action}</span><span style={{ flex: 1 }}><b>{ch.entity_label}</b> — {ch.summary}{ch.actor_name ? <span className="muted"> · {ch.actor_name}</span> : ""}</span><span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{cmpD(String(ch.created_at || "").slice(0, 10))}</span></div>)}</div>
+    </div>}
     {tree.tanks.map((t: any) => (<div key={t.id} style={{ borderTop: "1px solid var(--ds-line)", marginTop: 14, paddingTop: 10 }}>
       <div className="rowflex" style={{ justifyContent: "space-between", cursor: "pointer" }} onClick={() => toggleTank(t.id)}><span className="rowflex" style={{ gap: 8, alignItems: "baseline" }}><span style={{ fontSize: 12, color: "#5B6B62" }}>{openTanks.has(t.id) ? "▾" : "▸"}</span><b style={{ fontSize: 15 }}>{t.label}</b></span><span className="muted" style={{ fontSize: 12.5 }}>{t.tank_type} · {Number(t.capacity_gal).toLocaleString()} gal · {t.product} · installed {cmpD(t.install_date)}</span></div>
       {openTanks.has(t.id) && t.components.map((c: any) => (<div key={c.id} id={"cmpc-" + c.id} style={{ marginTop: 8, scrollMarginTop: 80 }}>
