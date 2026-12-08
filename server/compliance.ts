@@ -114,7 +114,7 @@ export function obligationView(ob: any, todayIso: string): any {
   return { ...ob, status: obligationStatus(ob, todayIso), component_label: comp?.label, comp_type: comp?.comp_type, tank_label: tank?.label, tank_id: tank?.id, facility_name: fac?.name, facility_id: fac?.id, county: fac?.county, client_name: client?.name, client_id: client?.id, last_event: lastEvent || null };
 }
 export function facilityRollup(ws: string, fac: any, todayIso: string): any {
-  const obs = db.prepare("SELECT o.* FROM cmp_obligations o LEFT JOIN cmp_components c ON c.id=o.component_id LEFT JOIN cmp_tanks t ON t.id=c.tank_id WHERE (t.facility_id=? OR o.facility_id=?) AND o.workspace_id=?").all(fac.id, fac.id, ws) as any[];
+  const obs = db.prepare("SELECT o.* FROM cmp_obligations o LEFT JOIN cmp_components c ON c.id=o.component_id LEFT JOIN cmp_tanks t ON t.id=c.tank_id WHERE (t.facility_id=? OR o.facility_id=?) AND o.workspace_id=? AND (c.id IS NULL OR c.deleted_at IS NULL) AND (t.id IS NULL OR t.deleted_at IS NULL)").all(fac.id, fac.id, ws) as any[];
   const counts: Record<string, number> = { compliant: 0, due_soon: 0, overdue: 0, failed: 0, waived: 0 };
   for (const o of obs) counts[obligationStatus(o, todayIso)]++;
   const total = obs.length;
@@ -124,12 +124,14 @@ export function facilityRollup(ws: string, fac: any, todayIso: string): any {
 }
 export function complianceOverview(ws: string): any {
   const todayIso = new Date().toISOString().slice(0, 10);
-  const obs = db.prepare("SELECT * FROM cmp_obligations WHERE workspace_id=?").all(ws) as any[];
+  const delComps = new Set((db.prepare("SELECT id FROM cmp_components WHERE workspace_id=? AND deleted_at IS NOT NULL").all(ws) as any[]).map(r => r.id));
+  const delFacs = new Set((db.prepare("SELECT id FROM cmp_facilities WHERE workspace_id=? AND deleted_at IS NOT NULL").all(ws) as any[]).map(r => r.id));
+  const obs = (db.prepare("SELECT * FROM cmp_obligations WHERE workspace_id=?").all(ws) as any[]).filter(o => !(o.component_id && delComps.has(o.component_id)) && !(o.facility_id && delFacs.has(o.facility_id)));
   const views = obs.map(o => obligationView2(o, todayIso));
   const counts: Record<string, number> = { compliant: 0, due_soon: 0, overdue: 0, failed: 0, waived: 0 };
   for (const v of views) counts[v.status]++;
   const total = views.length;
-  const facilities = (db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? ORDER BY name").all(ws) as any[]).map(f => ({ ...facilityRollup(ws, f, todayIso), client_name: (db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(f.client_id) as any)?.name || "", tanks: (db.prepare("SELECT COUNT(*) c FROM cmp_tanks WHERE facility_id=?").get(f.id) as any).c }));
+  const facilities = (db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? AND deleted_at IS NULL ORDER BY name").all(ws) as any[]).map(f => ({ ...facilityRollup(ws, f, todayIso), client_name: (db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(f.client_id) as any)?.name || "", tanks: (db.prepare("SELECT COUNT(*) c FROM cmp_tanks WHERE facility_id=? AND deleted_at IS NULL").get(f.id) as any).c }));
   const openRepairs = views.filter(v => v.status === "failed").length;
   const recentRepairs = db.prepare("SELECT e.*, c.label component_label, t.label tank_label, f.name facility_name FROM cmp_events e LEFT JOIN cmp_components c ON c.id=e.component_id LEFT JOIN cmp_tanks t ON t.id=e.tank_id LEFT JOIN cmp_facilities f ON f.id=e.facility_id WHERE e.workspace_id=? AND e.event_type='repair' ORDER BY e.event_date DESC LIMIT 10").all(ws) as any[];
   const by = (arr: any[]) => arr.sort((a, b) => String(a.next_due).localeCompare(String(b.next_due)));
@@ -172,8 +174,8 @@ export function facilityTree(ws: string, facId: string): any {
   if (!fac) return null;
   const client = db.prepare("SELECT * FROM cmp_clients WHERE id=?").get(fac.client_id);
   const coverage = activeCoverage(ws, facId);
-  const tanks = (db.prepare("SELECT * FROM cmp_tanks WHERE facility_id=? ORDER BY label").all(facId) as any[]).map(t => {
-    const comps = (db.prepare("SELECT * FROM cmp_components WHERE tank_id=? ORDER BY label").all(t.id) as any[]).map(c => {
+  const tanks = (db.prepare("SELECT * FROM cmp_tanks WHERE facility_id=? AND deleted_at IS NULL ORDER BY label").all(facId) as any[]).map(t => {
+    const comps = (db.prepare("SELECT * FROM cmp_components WHERE tank_id=? AND deleted_at IS NULL ORDER BY label").all(t.id) as any[]).map(c => {
       const obs = (db.prepare("SELECT * FROM cmp_obligations WHERE component_id=? ORDER BY next_due").all(c.id) as any[]).map(o => obligationView(o, todayIso));
       const events = db.prepare("SELECT * FROM cmp_events WHERE component_id=? ORDER BY event_date DESC, created_at DESC LIMIT 12").all(c.id) as any[];
       const dg = diagramRollup(obs, events);
@@ -189,7 +191,9 @@ export function facilityTree(ws: string, facId: string): any {
     return { ...t, components: comps, status: comps.length ? tStatus : "compliant", pct: tTotal ? Math.round(100 * tOk / tTotal) : 100, attention: comps.filter((c: any) => c.status === "failed" || c.status === "overdue").length };
   });
   const facObs = (db.prepare("SELECT * FROM cmp_obligations WHERE facility_id=? ORDER BY next_due").all(facId) as any[]).map(o => obligationView2(o, todayIso));
-  return { ...facilityRollup(ws, fac, todayIso), client, tanks, facility_obligations: facObs, client_history: facilityClientHistory(ws, facId), contracts: contractsForFacility(ws, facId), changes: changesForFacility(ws, facId), facility_covered_by: coverage.get("facility") || [] };
+  let siteLayout: string[] = []; try { siteLayout = JSON.parse((fac as any).site_layout || "[]"); } catch { /* none */ }
+  const deletedHere = deletedItems(ws).filter(d => d.facility_id === facId);
+  return { ...facilityRollup(ws, fac, todayIso), client, tanks, facility_obligations: facObs, client_history: facilityClientHistory(ws, facId), contracts: contractsForFacility(ws, facId), changes: changesForFacility(ws, facId), facility_covered_by: coverage.get("facility") || [], deleted_items: deletedHere, site_layout: siteLayout };
 }
 // Sample dataset (the scope's Phase 0): 3 clients, 4 facilities, the 5-tank reference facility in mixed states.
 export function seedComplianceDemo(ws: string, userId: string): any {
@@ -864,7 +868,7 @@ export function contractView(r: any, todayIso: string): any {
 export function contractsForFacility(ws: string, facId: string): any[] {
   const todayIso = new Date().toISOString().slice(0, 10);
   const rows = db.prepare("SELECT * FROM cmp_contracts WHERE workspace_id=? AND facility_id=? ORDER BY (status='ended') ASC, COALESCE(ends_on,'9999') ASC").all(ws, facId) as any[];
-  return rows.map(r => ({ ...contractView(r, todayIso), client_name: (db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(r.client_id) as any)?.name || "" }));
+  return rows.map(r => ({ ...contractView(r, todayIso), client_name: (db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(r.client_id) as any)?.name || "", ...contractReality(ws, facId, r) }));
 }
 export function activeCoverage(ws: string, facId: string): Map<string, string[]> {
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -941,12 +945,12 @@ export function processContractAlerts(): { fired: number } {
   return { fired };
 }
 export function coverageGaps(ws: string): any {
-  const facs = db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? ORDER BY name").all(ws) as any[];
+  const facs = db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? AND deleted_at IS NULL ORDER BY name").all(ws) as any[];
   const out: any[] = [];
   let totalUncovered = 0, facilitiesExposed = 0;
   for (const f of facs) {
     const coverage = activeCoverage(ws, f.id);
-    const comps = db.prepare("SELECT c.comp_type, COUNT(*) n FROM cmp_components c JOIN cmp_tanks t ON t.id=c.tank_id WHERE t.facility_id=? GROUP BY c.comp_type").all(f.id) as any[];
+    const comps = db.prepare("SELECT c.comp_type, COUNT(*) n FROM cmp_components c JOIN cmp_tanks t ON t.id=c.tank_id WHERE t.facility_id=? AND c.deleted_at IS NULL AND t.deleted_at IS NULL GROUP BY c.comp_type").all(f.id) as any[];
     const uncovered = comps.filter(c => !coverage.has(c.comp_type)).map(c => ({ comp_type: c.comp_type, count: c.n }));
     const total = comps.reduce((a, c) => a + c.n, 0);
     const coveredCount = comps.filter(c => coverage.has(c.comp_type)).reduce((a, c) => a + c.n, 0);
@@ -958,4 +962,83 @@ export function coverageGaps(ws: string): any {
   }
   out.sort((a, b) => (b.uncovered.reduce((x: number, c: any) => x + c.count, 0)) - (a.uncovered.reduce((x: number, c: any) => x + c.count, 0)));
   return { facilities: out, totals: { uncovered_components: totalUncovered, facilities_exposed: facilitiesExposed, facilities: facs.length } };
+}
+
+// ============ v168: soft delete + restore (recycle bin) ============
+try { db.exec("ALTER TABLE cmp_tanks ADD COLUMN deleted_at TEXT"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE cmp_components ADD COLUMN deleted_at TEXT"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE cmp_facilities ADD COLUMN deleted_at TEXT"); } catch { /* exists */ }
+export function deletedItems(ws: string): any[] {
+  const out: any[] = [];
+  for (const f of db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC").all(ws) as any[]) out.push({ entity_type: "facility", id: f.id, label: f.name, facility_id: f.id, facility_name: f.name, deleted_at: f.deleted_at });
+  for (const t of db.prepare("SELECT t.*, f.name facility_name FROM cmp_tanks t LEFT JOIN cmp_facilities f ON f.id=t.facility_id WHERE t.workspace_id=? AND t.deleted_at IS NOT NULL ORDER BY t.deleted_at DESC").all(ws) as any[]) out.push({ entity_type: "tank", id: t.id, label: t.label, facility_id: t.facility_id, facility_name: t.facility_name, deleted_at: t.deleted_at });
+  for (const c of db.prepare("SELECT c.*, t.facility_id, f.name facility_name FROM cmp_components c LEFT JOIN cmp_tanks t ON t.id=c.tank_id LEFT JOIN cmp_facilities f ON f.id=t.facility_id WHERE c.workspace_id=? AND c.deleted_at IS NOT NULL ORDER BY c.deleted_at DESC").all(ws) as any[]) out.push({ entity_type: "component", id: c.id, label: c.label, facility_id: c.facility_id, facility_name: c.facility_name, deleted_at: c.deleted_at });
+  return out;
+}
+export function restoreItem(ws: string, userId: string, entityType: string, id: string): any {
+  const stamp = now();
+  if (entityType === "facility") {
+    const r = db.prepare("SELECT * FROM cmp_facilities WHERE id=? AND workspace_id=?").get(id, ws) as any; if (!r) return null;
+    db.prepare("UPDATE cmp_facilities SET deleted_at=NULL WHERE id=?").run(id);
+    db.prepare("UPDATE cmp_tanks SET deleted_at=NULL WHERE facility_id=? AND deleted_at=?").run(id, r.deleted_at);
+    db.prepare("UPDATE cmp_components SET deleted_at=NULL WHERE workspace_id=? AND deleted_at=?").run(ws, r.deleted_at);
+    logChange(ws, id, "facility", id, r.name, "restore", "Facility restored from Recently deleted, with its tanks and components", userId);
+    return { ok: true };
+  }
+  if (entityType === "tank") {
+    const r = db.prepare("SELECT * FROM cmp_tanks WHERE id=? AND workspace_id=?").get(id, ws) as any; if (!r) return null;
+    db.prepare("UPDATE cmp_tanks SET deleted_at=NULL WHERE id=?").run(id);
+    db.prepare("UPDATE cmp_components SET deleted_at=NULL WHERE tank_id=? AND deleted_at=?").run(id, r.deleted_at);
+    logChange(ws, r.facility_id, "tank", id, r.label, "restore", "Tank restored from Recently deleted, with its components", userId);
+    return { ok: true };
+  }
+  if (entityType === "component") {
+    const r = db.prepare("SELECT * FROM cmp_components WHERE id=? AND workspace_id=?").get(id, ws) as any; if (!r) return null;
+    const tk = db.prepare("SELECT facility_id FROM cmp_tanks WHERE id=?").get(r.tank_id) as any;
+    db.prepare("UPDATE cmp_components SET deleted_at=NULL WHERE id=?").run(id);
+    if (tk) logChange(ws, tk.facility_id, "component", id, r.label, "restore", "Component restored from Recently deleted", userId);
+    return { ok: true };
+  }
+  return null;
+}
+
+// ============ v169: client hub ============
+export function clientDetail(ws: string, clientId: string): any {
+  const client = db.prepare("SELECT * FROM cmp_clients WHERE id=? AND workspace_id=?").get(clientId, ws) as any;
+  if (!client) return null;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const facs = (db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? AND client_id=? AND deleted_at IS NULL ORDER BY name").all(ws, clientId) as any[]).map(f => {
+    const roll = facilityRollup(ws, f, todayIso);
+    const rel = relatedForFacility(ws, f.id);
+    return { ...roll, tanks: (db.prepare("SELECT COUNT(*) c FROM cmp_tanks WHERE facility_id=? AND deleted_at IS NULL").get(f.id) as any).c, money: rel?.money || { signed: 0, invoiced: 0, collected: 0, jobs: 0 } };
+  });
+  // Facilities this client held in the past (transferred away) still belong to its story.
+  const pastIds = (db.prepare("SELECT DISTINCT facility_id FROM cmp_facility_clients WHERE workspace_id=? AND client_id=?").all(ws, clientId) as any[]).map(r => r.facility_id).filter(id => !facs.some(f => f.id === id));
+  const past = pastIds.map(id => db.prepare("SELECT * FROM cmp_facilities WHERE id=?").get(id) as any).filter(Boolean).map(f => ({ id: f.id, name: f.name, current_client: (db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(f.client_id) as any)?.name || "" }));
+  const contracts: any[] = [];
+  for (const f of facs) for (const c of contractsForFacility(ws, f.id)) contracts.push({ ...c, facility_name: f.name, facility_id: f.id });
+  const money = facs.reduce((a: any, f: any) => ({ signed: a.signed + (f.money?.signed || 0), invoiced: a.invoiced + (f.money?.invoiced || 0), collected: a.collected + (f.money?.collected || 0), jobs: a.jobs + (f.money?.jobs || 0) }), { signed: 0, invoiced: 0, collected: 0, jobs: 0 });
+  const facIds = facs.map(f => f.id);
+  const changes = facIds.length ? (db.prepare(`SELECT * FROM cmp_changes WHERE workspace_id=? AND facility_id IN (${facIds.map(() => "?").join(",")}) ORDER BY created_at DESC LIMIT 20`).all(ws, ...facIds) as any[]) : [];
+  return { client, facilities: facs, past_facilities: past, contracts, money, changes };
+}
+
+// ============ v170/v171: QR labels, contract reality, site layout ============
+try { db.exec("ALTER TABLE cmp_facilities ADD COLUMN site_layout TEXT"); } catch { /* exists */ }
+export function contractReality(ws: string, facId: string, r: any): { billed_in_term: number; service_records: number } {
+  const covers: string[] = (() => { try { return JSON.parse(r.covers || "[]"); } catch { return []; } })();
+  const from = r.starts_on || "0000-01-01";
+  const to = r.ends_on || new Date().toISOString().slice(0, 10);
+  let ev = 0;
+  if (covers.includes("facility")) ev = (db.prepare("SELECT COUNT(*) n FROM cmp_events WHERE facility_id=? AND event_date>=? AND event_date<=?").get(facId, from, to) as any).n;
+  else if (covers.length) { const ph = covers.map(() => "?").join(","); ev = (db.prepare(`SELECT COUNT(*) n FROM cmp_events e JOIN cmp_components c ON c.id=e.component_id WHERE e.facility_id=? AND e.event_date>=? AND e.event_date<=? AND c.comp_type IN (${ph})`).get(facId, from, to, ...covers) as any).n; }
+  const hist = db.prepare("SELECT DISTINCT client_id FROM cmp_facility_clients WHERE facility_id=?").all(facId) as any[];
+  const names = hist.map(h => (db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(h.client_id) as any)?.name).filter(Boolean);
+  let billed = 0;
+  if (names.length) {
+    const inNames = names.map(() => "LOWER(?)").join(",");
+    const jobs = (db.prepare(`SELECT j.id FROM jobs j JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id WHERE j.workspace_id=? AND LOWER(c.name) IN (${inNames})`).all(ws, ...names) as any[]).map(j => j.id);
+    if (jobs.length) { const ph = jobs.map(() => "?").join(","); billed = Number((db.prepare(`SELECT COALESCE(SUM(total),0) t FROM invoices WHERE workspace_id=? AND job_id IN (${ph}) AND status!='void' AND substr(issued_at,1,10)>=? AND substr(issued_at,1,10)<=?`).get(ws, ...jobs, from, to) as any)?.t || 0); }
+  }
+  return { billed_in_term: billed, service_records: ev };
 }
