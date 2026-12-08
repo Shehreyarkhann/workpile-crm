@@ -178,9 +178,9 @@ export function facilityTree(ws: string, facId: string): any {
       const events = db.prepare("SELECT * FROM cmp_events WHERE component_id=? ORDER BY event_date DESC, created_at DESC LIMIT 12").all(c.id) as any[];
       const dg = diagramRollup(obs, events);
       const evCount = (db.prepare("SELECT COUNT(*) n FROM cmp_events WHERE component_id=?").get(c.id) as any).n;
-      const fixes = (db.prepare("SELECT id, stage, job_id, proposal_id, updated_at FROM cmp_links WHERE component_id=? ORDER BY updated_at DESC").all(c.id) as any[]);
+      const fixes = (db.prepare("SELECT id, stage, job_id, proposal_id, updated_at FROM cmp_links WHERE component_id=? ORDER BY updated_at DESC").all(c.id) as any[]).map((l: any) => { const pr = l.proposal_id ? db.prepare("SELECT total FROM proposals WHERE id=?").get(l.proposal_id) as any : null; const jb = l.job_id ? db.prepare("SELECT value FROM jobs WHERE id=?").get(l.job_id) as any : null; return { ...l, value: Number(pr?.total || jb?.value || 0) }; });
       const lastAct = events.length ? events[0].event_date : null;
-      return { ...c, obligations: obs, events, status: dg.status, action: dg.action, action_detail: dg.detail, last_repair: dg.last_repair, covered_by: coverage.get(c.comp_type) || [], covered: (coverage.get(c.comp_type) || []).length > 0, work: { events: evCount, fixes, last_activity: lastAct } };
+      return { ...c, obligations: obs, events, status: dg.status, action: dg.action, action_detail: dg.detail, last_repair: dg.last_repair, covered_by: coverage.get(c.comp_type) || [], covered: (coverage.get(c.comp_type) || []).length > 0, work: { events: evCount, fixes, last_activity: lastAct, value: fixes.reduce((a: number, l: any) => a + (l.value || 0), 0) } };
     });
     const allObs = comps.flatMap(c => c.obligations);
     const tStatus = comps.reduce((a: string, c: any) => (DG_RANK[c.status] > DG_RANK[a] ? c.status : a), "waived");
@@ -572,7 +572,14 @@ export function relatedForFacility(ws: string, facId: string): any {
   } catch { /* attachments columns vary on very old DBs */ }
   fileRows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   const runs = (() => { try { return db.prepare("SELECT id, template_id, result, failed_items, completed_at FROM cmp_checklist_runs WHERE workspace_id=? AND facility_id=? ORDER BY completed_at DESC LIMIT 10").all(ws, facId); } catch { return []; } })();
-  return { jobs, proposals, leads, notes, timeline: tl.slice(0, 30), files: fileRows.slice(0, 40), checklist_runs: runs };
+  const money = (() => {
+    const ids = jobs.map((j: any) => j.id);
+    if (!ids.length) return { signed: 0, invoiced: 0, collected: 0, jobs: 0 };
+    const ph = ids.map(() => "?").join(",");
+    const inv = db.prepare(`SELECT COALESCE(SUM(total),0) t, COALESCE(SUM(paid_amount),0) p FROM invoices WHERE workspace_id=? AND job_id IN (${ph}) AND status!='void'`).get(ws, ...ids) as any;
+    return { signed: jobs.reduce((a: number, j: any) => a + Number(j.value || 0), 0), invoiced: Number(inv?.t || 0), collected: Number(inv?.p || 0), jobs: ids.length };
+  })();
+  return { jobs, proposals, leads, notes, timeline: tl.slice(0, 30), files: fileRows.slice(0, 40), checklist_runs: runs, money };
 }
 export function createWorkProposal(ws: string, userId: string, obligationId: string, opts: { title?: string; price?: number } = {}): any {
   const v = (() => { const o = db.prepare("SELECT * FROM cmp_obligations WHERE id=? AND workspace_id=?").get(obligationId, ws) as any; return o ? obligationView2(o, new Date().toISOString().slice(0, 10)) : null; })();
@@ -723,7 +730,14 @@ export function queueComplianceCards(ws: string): any[] {
   const obs = db.prepare("SELECT * FROM cmp_obligations WHERE workspace_id=?").all(ws) as any[];
   const views = obs.map(o => obligationView2(o, todayIso)).filter(v => v.status === "failed" || v.status === "overdue");
   views.sort((a, b) => (a.status === b.status ? String(a.next_due).localeCompare(String(b.next_due)) : a.status === "failed" ? -1 : 1));
-  return views.slice(0, 6).map(v => ({ id: "q_cmp_" + v.id, type: "compliance", score: v.status === "failed" ? 68 : 60, title: `${v.status === "failed" ? "Failed test — repair open" : "Compliance overdue"} — ${v.name}`, subtitle: `${v.client_name} · ${v.facility_name} · ${v.tank_label} · ${v.component_label} · due ${v.next_due}`, primary: { kind: "open_compliance", label: "Open compliance" } }));
+  const cards = views.slice(0, 6).map(v => ({ id: "q_cmp_" + v.id, type: "compliance", score: v.status === "failed" ? 68 : 60, title: `${v.status === "failed" ? "Failed test — repair open" : "Compliance overdue"} — ${v.name}`, subtitle: `${v.client_name} · ${v.facility_name} · ${v.tank_label} · ${v.component_label} · due ${v.next_due}`, primary: { kind: "open_compliance", label: "Open compliance" } }));
+  const cRows = db.prepare("SELECT * FROM cmp_contracts WHERE workspace_id=? AND status!='ended' AND ends_on IS NOT NULL").all(ws) as any[];
+  const cCards = cRows.map(r => ({ r, v: contractView(r, todayIso) })).filter(x => x.v.derived_status === "expiring" || x.v.derived_status === "expired").sort((a, b) => (a.v.days_left ?? 0) - (b.v.days_left ?? 0)).slice(0, 3).map(({ r, v }) => {
+    const fac = db.prepare("SELECT name FROM cmp_facilities WHERE id=?").get(r.facility_id) as any;
+    const cli = db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(r.client_id) as any;
+    return { id: "q_cmpc_" + r.id, type: "compliance_contract", score: v.derived_status === "expired" ? 66 : 58, title: `${v.derived_status === "expired" ? "Contract expired" : "Contract expiring"} — ${r.title}`, subtitle: `${cli?.name || ""} · ${fac?.name || ""} · ${v.derived_status === "expired" ? "ended " + r.ends_on : v.days_left + " days left · ends " + r.ends_on}`, primary: { kind: "open_compliance", label: "Open compliance" } };
+  });
+  return [...cards, ...cCards];
 }
 
 // ---------- v144: closed-loop sync — compliance fix -> proposal -> project -> WO -> recorded ----------
@@ -825,6 +839,13 @@ try { db.exec("CREATE TABLE IF NOT EXISTS cmp_changes (id TEXT PRIMARY KEY, work
 
 export function logChange(ws: string, facilityId: string | null, entityType: string, entityId: string, label: string, action: string, summary: string, actorId?: string): void {
   try { db.prepare("INSERT INTO cmp_changes (id,workspace_id,facility_id,entity_type,entity_id,entity_label,action,summary,actor_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)").run(uid("chg"), ws, facilityId, entityType, entityId, label, action, summary, actorId || null, now()); } catch { /* log must never break the write */ }
+  // v166: significant changes reach the owners' bell, not just the log.
+  try {
+    const facName = facilityId ? ((db.prepare("SELECT name FROM cmp_facilities WHERE id=?").get(facilityId) as any)?.name || "") : "";
+    if (action === "delete" && ["tank", "component", "facility"].includes(entityType)) notifyOwners(ws, "compliance_change", `Asset removed — ${label}`, `${facName ? facName + " · " : ""}${summary}. The removal is preserved in the facility's change history.`);
+    else if (entityType === "contract" && action === "end") notifyOwners(ws, "compliance_change", `Contract ended — ${label}`, `${facName ? facName + " · " : ""}Coverage from this contract has stopped.`);
+    else if (action === "transfer") notifyOwners(ws, "compliance_change", `Facility transferred — ${label}`, summary);
+  } catch { /* notifications are best-effort */ }
 }
 
 export function contractView(r: any, todayIso: string): any {
@@ -894,4 +915,47 @@ export function changesForFacility(ws: string, facId: string, limit = 40): any[]
 }
 export function recentChanges(ws: string, limit = 12): any[] {
   return (db.prepare("SELECT ch.*, f.name AS facility_name FROM cmp_changes ch LEFT JOIN cmp_facilities f ON f.id=ch.facility_id WHERE ch.workspace_id=? ORDER BY ch.created_at DESC LIMIT ?").all(ws, limit) as any[]).map(c => ({ ...c, actor_name: c.actor_id ? ((db.prepare("SELECT name FROM users WHERE id=?").get(c.actor_id) as any)?.name || "") : "" }));
+}
+
+// ============ v166: contract alerts, coverage gaps, change notifications ============
+export function processContractAlerts(): { fired: number } {
+  let fired = 0;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const wss = db.prepare("SELECT DISTINCT workspace_id FROM cmp_contracts").all() as any[];
+  for (const w of wss) {
+    const rows = db.prepare("SELECT * FROM cmp_contracts WHERE workspace_id=? AND status!='ended' AND ends_on IS NOT NULL").all(w.workspace_id) as any[];
+    for (const r of rows) {
+      const v = contractView(r, todayIso);
+      if (v.days_left == null) continue;
+      const fac = db.prepare("SELECT name FROM cmp_facilities WHERE id=?").get(r.facility_id) as any;
+      const cli = db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(r.client_id) as any;
+      const bucket = v.days_left < 0 ? "contract_expired" : v.days_left <= 7 ? "contract_7" : v.days_left <= 30 ? "contract_30" : v.days_left <= 60 ? "contract_60" : "";
+      if (!bucket) continue;
+      const seen = db.prepare("SELECT id FROM cmp_alerts WHERE obligation_id=? AND kind=?").get(r.id, bucket);
+      if (seen) continue;
+      db.prepare("INSERT INTO cmp_alerts (id,workspace_id,obligation_id,kind,sent_at) VALUES (?,?,?,?,?)").run(uid("cal"), w.workspace_id, r.id, bucket, now());
+      notifyOwners(w.workspace_id, "compliance_contract", v.days_left < 0 ? `Contract expired — ${r.title}` : `Contract expiring — ${r.title}`, `${cli?.name || ""} · ${fac?.name || ""}: ${v.days_left < 0 ? `ended ${r.ends_on}` : `${v.days_left} days left (ends ${r.ends_on})`}. Coverage from this contract stops with it — renew or replace it to keep the facility covered.`);
+      fired++;
+    }
+  }
+  return { fired };
+}
+export function coverageGaps(ws: string): any {
+  const facs = db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? ORDER BY name").all(ws) as any[];
+  const out: any[] = [];
+  let totalUncovered = 0, facilitiesExposed = 0;
+  for (const f of facs) {
+    const coverage = activeCoverage(ws, f.id);
+    const comps = db.prepare("SELECT c.comp_type, COUNT(*) n FROM cmp_components c JOIN cmp_tanks t ON t.id=c.tank_id WHERE t.facility_id=? GROUP BY c.comp_type").all(f.id) as any[];
+    const uncovered = comps.filter(c => !coverage.has(c.comp_type)).map(c => ({ comp_type: c.comp_type, count: c.n }));
+    const total = comps.reduce((a, c) => a + c.n, 0);
+    const coveredCount = comps.filter(c => coverage.has(c.comp_type)).reduce((a, c) => a + c.n, 0);
+    const facObs = (db.prepare("SELECT COUNT(*) n FROM cmp_obligations WHERE facility_id=?").get(f.id) as any).n;
+    const facCovered = coverage.has("facility");
+    if (uncovered.length || (facObs > 0 && !facCovered)) facilitiesExposed++;
+    totalUncovered += uncovered.reduce((a, c) => a + c.count, 0);
+    out.push({ facility_id: f.id, facility_name: f.name, client_name: (db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(f.client_id) as any)?.name || "", total_components: total, covered_components: coveredCount, uncovered, facility_filings: facObs, facility_covered: facCovered, has_contract: contractsForFacility(ws, f.id).some(c => c.derived_status === "active" || c.derived_status === "expiring") });
+  }
+  out.sort((a, b) => (b.uncovered.reduce((x: number, c: any) => x + c.count, 0)) - (a.uncovered.reduce((x: number, c: any) => x + c.count, 0)));
+  return { facilities: out, totals: { uncovered_components: totalUncovered, facilities_exposed: facilitiesExposed, facilities: facs.length } };
 }
