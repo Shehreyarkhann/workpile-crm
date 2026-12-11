@@ -1343,3 +1343,87 @@ export function resolveDataIssue(ws: string, userId: string, id: string, status:
   db.prepare("UPDATE cmp_data_issues SET status=?, resolved_at=?, resolved_by=? WHERE id=?").run(status === "dismissed" ? "dismissed" : "fixed", now(), userId, id);
   return { ok: true };
 }
+
+// ============ v175: document readers integration ============
+import { parseInvoiceDoc, parsePaymentSlip, classifyPayment, parseWorkOrderDoc, detectDocKind } from "./doc-readers.ts";
+db.exec(`CREATE TABLE IF NOT EXISTS cmp_doc_reads (id TEXT PRIMARY KEY, workspace_id TEXT, source_label TEXT, attachment_id TEXT, doc_kind TEXT, parsed TEXT, proposal TEXT, status TEXT DEFAULT 'pending', created_by TEXT, created_at TEXT, applied_at TEXT)`);
+export function readDocument(ws: string, userId: string, input: { text: string; source_label?: string; attachment_id?: string; kind?: string }): any {
+  const text = input.text || "";
+  const kind = input.kind && input.kind !== "auto" ? input.kind : detectDocKind(text, input.source_label || "");
+  const wsRow = db.prepare("SELECT name FROM workspaces WHERE id=?").get(ws) as any;
+  const items: any[] = []; let n = 0; let parsed: any = {};
+  if (kind === "invoice") {
+    parsed = parseInvoiceDoc(text, input.source_label || "", [wsRow?.name || ""]);
+    const inv = parsed.number ? db.prepare("SELECT * FROM invoices WHERE workspace_id=? AND (number=? OR number LIKE ?) ORDER BY created_at DESC LIMIT 1").get(ws, parsed.number, "%" + parsed.number) as any : null;
+    if (inv) {
+      const match = parsed.total !== null && Math.abs(parsed.total - (inv.total || 0)) < 0.01;
+      items.push({ id: "i" + (++n), kind: "invoice_verify", invoice_id: inv.id, label: `Invoice ${inv.number} — document ${match ? "matches" : "differs from"} the record`, detail: `Document total ${parsed.total !== null ? "$" + parsed.total.toFixed(2) : "unread"} vs recorded $${(inv.total || 0).toFixed(2)} · kind: ${parsed.kind} · ${parsed.evidence.join("; ")}`, match });
+    } else items.push({ id: "i" + (++n), kind: "invoice_unmatched", label: `Invoice ${parsed.number || "(no number)"} — no matching record`, detail: `Kind: ${parsed.kind} · total ${parsed.total !== null ? "$" + parsed.total.toFixed(2) : "unread"}${parsed.project ? " · project " + parsed.project : ""}. ${parsed.evidence.join("; ")}. Nothing to write — check whether this invoice should exist in Workpile.` });
+  } else if (kind === "payment") {
+    const known = (db.prepare("SELECT number, COALESCE(issued_at, created_at) date FROM invoices WHERE workspace_id=?").all(ws) as any[]).map(i => ({ number: String(i.number || ""), date: String(i.date || "").slice(0, 10) }));
+    parsed = parsePaymentSlip(text, input.source_label || "", known);
+    // Oldest invoice first when one check covers several.
+    const matched = parsed.invoiceNumbers.map((num: string) => db.prepare("SELECT * FROM invoices WHERE workspace_id=? AND (number=? OR number LIKE ?) ORDER BY issued_at, created_at LIMIT 1").get(ws, num, "%" + num) as any).filter(Boolean)
+      .sort((a: any, b: any) => String(a.issued_at || a.created_at).localeCompare(String(b.issued_at || b.created_at)));
+    let checkLeft = parsed.checkTotal;
+    for (const inv of matched) {
+      const balance = Math.round(((inv.total || 0) - (inv.paid_amount || 0)) * 100) / 100;
+      const numKey = String(inv.number).replace(/\D/g, "");
+      const c = classifyPayment(parsed, numKey, inv.total || 0, balance);
+      let counted = c.counted;
+      if (checkLeft !== null && counted > checkLeft) counted = Math.max(0, checkLeft);
+      if (checkLeft !== null) checkLeft = Math.round((checkLeft - counted) * 100) / 100;
+      items.push({ id: "i" + (++n), kind: "payment", invoice_id: inv.id, invoice_number: inv.number, amount: counted, code: c.code, label: `Invoice ${inv.number} — ${counted > 0 ? "count $" + counted.toFixed(2) : "do not count"} (code ${c.code})`, detail: `${c.reason} Balance before: $${balance.toFixed(2)} of $${(inv.total || 0).toFixed(2)}.${parsed.checkNumber ? " Check #" + parsed.checkNumber + "." : ""}${parsed.bounced ? " BOUNCED." : ""}` });
+    }
+    if (!matched.length) items.push({ id: "i" + (++n), kind: "payment_unmatched", label: "Payment slip — no invoice matched", detail: `Invoices named: ${parsed.invoiceNumbers.join(", ") || "none readable"} · check total ${parsed.checkTotal !== null ? "$" + parsed.checkTotal.toFixed(2) : "unread"}${parsed.bounced ? " · BOUNCED" : ""}. Nothing applied.` });
+  } else if (kind === "work_order") {
+    parsed = parseWorkOrderDoc(text);
+    const job = parsed.project ? db.prepare("SELECT * FROM jobs WHERE workspace_id=? AND project_no=?").get(ws, parsed.project) as any : null;
+    items.push({ id: "i" + (++n), kind: "wo_note", job_id: job?.id || null, label: `Work order${parsed.woNumber ? " " + parsed.woNumber : ""}${parsed.project ? " · " + parsed.project : ""} (${parsed.kind})`, detail: parsed.kind === "timesheet" ? "Timesheet — places nothing; kept as evidence only." : job ? `Ties to project ${parsed.project}. Applying records it on the project timeline.` : "No project matched — check the project number.", summary: parsed.summary, date: parsed.date });
+  } else {
+    parsed = { note: "Could not tell what this document is." };
+    items.push({ id: "i" + (++n), kind: "unknown", label: "Unrecognized document", detail: "No invoice, payment, or work-order markers found. Try the inspection report reader or the workspace scan." });
+  }
+  const id = uid("cdr");
+  const proposal = { kind, items };
+  db.prepare("INSERT INTO cmp_doc_reads (id,workspace_id,source_label,attachment_id,doc_kind,parsed,proposal,status,created_by,created_at) VALUES (?,?,?,?,?,?,?,'pending',?,?)")
+    .run(id, ws, input.source_label || "Pasted document", input.attachment_id || null, kind, JSON.stringify(parsed), JSON.stringify(proposal), userId, now());
+  return { id, kind, parsed, items };
+}
+export function applyDocumentRead(ws: string, userId: string, readId: string, acceptIds: string[]): any {
+  const row = db.prepare("SELECT * FROM cmp_doc_reads WHERE id=? AND workspace_id=?").get(readId, ws) as any;
+  if (!row) return null;
+  if (row.status === "applied") return { error: "already_applied" };
+  const proposal = JSON.parse(row.proposal || "{}");
+  const parsed = JSON.parse(row.parsed || "{}");
+  const accept = new Set(acceptIds || []);
+  let applied = 0; const skipped: string[] = [];
+  for (const item of proposal.items || []) {
+    if (!accept.has(item.id)) continue;
+    if (item.kind === "payment" && item.amount > 0) {
+      // One check counted once: same check reference already recorded → skip.
+      if (parsed.checkNumber) {
+        const dup = db.prepare("SELECT id FROM payments WHERE workspace_id=? AND reference=? AND status='paid'").get(ws, "Check #" + parsed.checkNumber);
+        if (dup) { skipped.push(item.label + " (check already recorded)"); continue; }
+      }
+      const inv = db.prepare("SELECT * FROM invoices WHERE id=? AND workspace_id=?").get(item.invoice_id, ws) as any;
+      if (!inv) { skipped.push(item.label + " (invoice gone)"); continue; }
+      const balance = Math.round(((inv.total || 0) - (inv.paid_amount || 0)) * 100) / 100;
+      const amount = Math.min(item.amount, balance);
+      if (amount <= 0.001) { skipped.push(item.label + " (already paid in full)"); continue; }
+      const pid = uid("pay");
+      db.prepare("INSERT INTO payments (id,workspace_id,proposal_id,invoice_id,job_id,kind,amount,mode,method,reference,status,created_at,paid_at) VALUES (?,?,?,?,?,'invoice_payment',?,'live','check',?,'paid',?,?)")
+        .run(pid, ws, inv.proposal_id || null, inv.id, inv.job_id || null, amount, parsed.checkNumber ? "Check #" + parsed.checkNumber : "Document read", now(), parsed.date ? parsed.date + "T12:00:00" : now());
+      try { db.prepare("INSERT INTO payment_allocations (id,workspace_id,payment_id,invoice_id,amount,created_at) VALUES (?,?,?,?,?,?)").run(uid("pal"), ws, pid, inv.id, amount, now()); } catch { /* allocations optional */ }
+      const newPaid = Math.round(((inv.paid_amount || 0) + amount) * 100) / 100;
+      db.prepare("UPDATE invoices SET paid_amount=?, status=? WHERE id=?").run(newPaid, newPaid >= (inv.total || 0) - 0.001 ? "paid" : inv.status === "paid" ? "paid" : "partially_paid", inv.id);
+      applied++;
+    } else if (item.kind === "wo_note" && item.job_id) {
+      try { db.prepare("INSERT INTO notes (id,workspace_id,entity_type,entity_id,body,created_by,created_at) VALUES (?,?, 'job', ?, ?, ?, ?)").run(uid("nte"), ws, item.job_id, `Work order document read${parsed.woNumber ? " (WO " + parsed.woNumber + ")" : ""}: ${item.summary || ""}`, userId, now()); applied++; }
+      catch { skipped.push(item.label + " (could not record note)"); }
+    } else if (item.kind === "invoice_verify") { applied++; }
+    else skipped.push(item.label);
+  }
+  db.prepare("UPDATE cmp_doc_reads SET status='applied', applied_at=? WHERE id=?").run(now(), readId);
+  return { ok: true, applied, skipped };
+}
