@@ -1254,6 +1254,8 @@ export function setObligationScope(ws: string, userId: string, obligationId: str
   if (scope && !["ours", "follow_up", "not_ours"].includes(scope)) return { error: "bad_scope" };
   if (priority && !["P1", "P2", "P3", "P4"].includes(priority)) return { error: "bad_priority" };
   db.prepare("UPDATE cmp_obligations SET scope=COALESCE(?,scope), priority=COALESCE(?,priority) WHERE id=?").run(scope || null, priority || null, obligationId);
+  const facId = ob.facility_id || (ob.component_id ? (db.prepare("SELECT t.facility_id fid FROM cmp_components c JOIN cmp_tanks t ON t.id=c.tank_id WHERE c.id=?").get(ob.component_id) as any)?.fid : null);
+  logChangeUndoable(ws, facId, "obligation", obligationId, ob.name, `Scope/priority set: ${scope || ob.scope || "ours"}${priority ? " · " + priority : ""}`, { kind: "obligation_scope", obligation_id: obligationId, scope: ob.scope || "ours", priority: ob.priority || null }, userId);
   return { ok: true };
 }
 export function renewalsRunway(ws: string): any {
@@ -1426,4 +1428,82 @@ export function applyDocumentRead(ws: string, userId: string, readId: string, ac
   }
   db.prepare("UPDATE cmp_doc_reads SET status='applied', applied_at=? WHERE id=?").run(now(), readId);
   return { ok: true, applied, skipped };
+}
+
+// ============ v176: approvals depth + compliance agents ============
+try { db.exec("ALTER TABLE cmp_changes ADD COLUMN undo_json TEXT"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE cmp_changes ADD COLUMN undone_at TEXT"); } catch { /* exists */ }
+export function logChangeUndoable(ws: string, facilityId: string | null, entityType: string, entityId: string, label: string, summary: string, undo: any, actorId?: string): void {
+  try { db.prepare("INSERT INTO cmp_changes (id,workspace_id,facility_id,entity_type,entity_id,entity_label,action,summary,actor_id,created_at,undo_json) VALUES (?,?,?,?,?,?,'update',?,?,?,?)").run(uid("chg"), ws, facilityId, entityType, entityId, label, summary, actorId || null, now(), JSON.stringify(undo)); } catch { /* never break the write */ }
+}
+export function undoChange(ws: string, userId: string, changeId: string): any {
+  const row = db.prepare("SELECT * FROM cmp_changes WHERE id=? AND workspace_id=?").get(changeId, ws) as any;
+  if (!row || !row.undo_json) return null;
+  if (row.undone_at) return { error: "already_undone" };
+  const undo = JSON.parse(row.undo_json);
+  if (undo.kind === "obligation_scope") {
+    db.prepare("UPDATE cmp_obligations SET scope=?, priority=? WHERE id=? AND workspace_id=?").run(undo.scope, undo.priority, undo.obligation_id, ws);
+  } else if (undo.kind === "tank_fact") {
+    db.prepare("DELETE FROM cmp_tank_facts WHERE id=? AND workspace_id=?").run(undo.fact_id, ws);
+  } else return { error: "not_undoable" };
+  db.prepare("UPDATE cmp_changes SET undone_at=? WHERE id=?").run(now(), changeId);
+  logChange(ws, row.facility_id, row.entity_type, row.entity_id, row.entity_label, "update", `Undid: ${row.summary}`, userId);
+  return { ok: true };
+}
+export function editExtraction(ws: string, extractionId: string, patch: { date?: string; result?: string; signal?: string }): any {
+  const row = db.prepare("SELECT * FROM cmp_extractions WHERE id=? AND workspace_id=? AND status='pending'").get(extractionId, ws) as any;
+  if (!row) return null;
+  const d = JSON.parse(row.extracted || "{}");
+  if (patch.date && /^\d{4}-\d{2}-\d{2}$/.test(patch.date)) d.date = patch.date;
+  if (patch.result && ["pass", "fail", ""].includes(patch.result)) d.result = patch.result;
+  if (patch.signal) d.signal = String(patch.signal).slice(0, 160);
+  d.edited = true;
+  db.prepare("UPDATE cmp_extractions SET extracted=? WHERE id=?").run(JSON.stringify(d), extractionId);
+  return { ok: true, extracted: d };
+}
+// Compliance agents: deterministic workers over live data (the Hub roster,
+// adapted). Each run produces findings + queues proposals; nothing sends,
+// pays, or writes outside the review queues.
+export const COMPLIANCE_AGENTS = [
+  { name: "obligations", label: "Obligations agent", does: "Failed/overdue/due-soon sweep with scope + priority; flags failed items with no fix in flight." },
+  { name: "renewals", label: "Renewals agent", does: "Contracts and filings inside 180 days, notice dates, lapsed coverage." },
+  { name: "integrity", label: "Integrity agent", does: "Runs every data check and queues what needs fixing, with suggested fixes." },
+  { name: "coverage", label: "Coverage agent", does: "Components with no contract behind them — the upsell list, priced from the book." },
+  { name: "diagram", label: "Diagram agent", does: "Tanks whose drawing rests on assumptions or disagreements — what to verify on site." },
+];
+export function runComplianceAgent(ws: string, userId: string, name: string): any {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  if (name === "obligations") {
+    const ov = complianceOverview(ws);
+    const failed = ov.items.filter((o: any) => o.status === "failed");
+    const overdue = ov.items.filter((o: any) => o.status === "overdue" && (o.scope || "ours") === "ours");
+    const noFix = failed.filter((o: any) => !db.prepare("SELECT id FROM cmp_links WHERE obligation_id=? AND stage NOT IN ('recorded','declined')").get(o.id));
+    return { agent: name, headline: `${failed.length} failed · ${overdue.length} overdue (ours) · ${noFix.length} failed with no fix in flight`, lines: [...noFix.slice(0, 6).map((o: any) => `P1 ${o.name} — ${o.facility_name} (${o.client_name}): failed, nothing proposed yet.`), ...overdue.slice(0, 4).map((o: any) => `P2 ${o.name} — ${o.facility_name}: overdue since ${o.next_due}.`)] };
+  }
+  if (name === "renewals") {
+    const r = renewalsRunway(ws);
+    return { agent: name, headline: `${r.items.length} renewals inside 12 months (${r.buckets.lapsed || 0} lapsed, ${(r.buckets["30"] || 0) + (r.buckets["60"] || 0)} inside 60 days)`, lines: r.items.slice(0, 8).map((i: any) => `${i.title} — ${i.facility_name}: ${i.days_left < 0 ? "lapsed " + (-i.days_left) + "d ago" : i.days_left + "d left"}, notice by ${i.notice_by}.`) };
+  }
+  if (name === "integrity") {
+    const run = runDataChecks(ws);
+    const issues = listDataIssues(ws);
+    return { agent: name, headline: `${run.found} data issue(s) open (${issues.filter(i => i.severity === "high").length} high)`, lines: issues.slice(0, 8).map(i => `[${i.severity}] ${i.title} — ${i.suggested_fix}`) };
+  }
+  if (name === "coverage") {
+    const gaps = coverageGaps(ws);
+    return { agent: name, headline: `${gaps.totals.uncovered_components} uncovered components across ${gaps.totals.facilities_exposed} facilities`, lines: gaps.facilities.filter((f: any) => f.uncovered.length).slice(0, 8).map((f: any) => `${f.facility_name} (${f.client_name}): ${f.uncovered.map((u: any) => `${u.count}× ${u.comp_type.replace(/_/g, " ")}`).join(", ")} uncovered.`) };
+  }
+  if (name === "diagram") {
+    const lines: string[] = []; let assumed = 0, disagreements = 0;
+    const tanks = db.prepare("SELECT t.*, f.name fac_name FROM cmp_tanks t JOIN cmp_facilities f ON f.id=t.facility_id WHERE t.workspace_id=? AND t.deleted_at IS NULL AND f.deleted_at IS NULL").all(ws) as any[];
+    for (const t of tanks) {
+      const comps = db.prepare("SELECT * FROM cmp_components WHERE tank_id=? AND deleted_at IS NULL").all(t.id) as any[];
+      const intel = tankIntel(ws, t, comps);
+      if (intel.assumed.length) { assumed++; if (lines.length < 8) lines.push(`${t.label} (${t.fac_name}) — ${intel.system_label}: ${intel.assumed[0]}`); }
+      const dis = (intel.resolved_facts || []).filter((f: any) => f.disagreement?.length);
+      if (dis.length) { disagreements++; if (lines.length < 8) lines.push(`${t.label} (${t.fac_name}) — reports disagree on ${dis.map((d: any) => d.fact_key.replace(/_/g, " ")).join(", ")}; newest wins until overridden.`); }
+    }
+    return { agent: name, headline: `${assumed} tank drawing(s) rest on assumptions · ${disagreements} with report disagreements`, lines };
+  }
+  return null;
 }
