@@ -6146,67 +6146,63 @@ function dgSlot(c: any, used: Set<string>): string {
 }
 const DG_POS_UST: Record<string, [number, number]> = { spill_bucket: [190, 76], overfill: [224, 138], atg: [62, 32], sump_turbine: [352, 102], sump_alt: [318, 102], stp: [384, 118], alld: [470, 98], piping: [522, 98], dispenser: [620, 48], dispenser_sump: [620, 106], sensor: [330, 214], cathodic: [94, 212], catch_basin: [548, 78], tank: [432, 206], other: [250, 248] };
 const DG_POS_AST: Record<string, [number, number]> = { spill_bucket: [176, 196], overfill: [198, 102], atg: [62, 56], sump_turbine: [352, 232], sump_alt: [318, 232], stp: [384, 232], alld: [470, 244], piping: [522, 244], dispenser: [620, 192], dispenser_sump: [620, 236], sensor: [330, 212], cathodic: [94, 260], catch_basin: [556, 236], tank: [432, 198], other: [250, 272] };
-function CmpTankDrawing({ tank, pins, mode }: any) {
-  const col = (s: string) => (CMP_ST[s] || CMP_ST.compliant).c;
-  const ast = String(tank.tank_type || "UST").toUpperCase() === "AST";
-  const L = "#85958A", M = "#5B6B62";
-  const pinFill = (c: any) => {
-    if (mode === "coverage") return c.covered ? "#0E5C3A" : "#F59E0B";
-    if (mode === "activity") { const la = c.work?.last_activity; if (!la) return "#CBD5E1"; const days = (Date.now() - Date.parse(la)) / 86400000; return days <= 90 ? "#0E5C3A" : days <= 365 ? "#64748B" : "#F59E0B"; }
-    return col(c.status);
+// v177: Hub-grade engineering cross-section. Server layout engine decides
+// variant (19 drawings), parts, labels, implied parts; this renders the
+// primitives + numbered badges. Badge color follows the diagram mode.
+function DgPrim({ p }: any) {
+  const common: any = { fill: String(p.fill ?? "none"), stroke: String(p.stroke ?? "none"), strokeWidth: +(p.sw ?? 1), strokeDasharray: p.dash ? String(p.dash) : undefined, opacity: p.opacity !== undefined ? +p.opacity : undefined, strokeLinecap: "round", strokeLinejoin: "round" };
+  if (p.kind === "rect") return <rect x={+p.x} y={+p.y} width={+p.w} height={+p.h} rx={+(p.rx || 0)} {...common} />;
+  if (p.kind === "line") return <line x1={+p.x1} y1={+p.y1} x2={+p.x2} y2={+p.y2} {...common} />;
+  if (p.kind === "path") return <path d={String(p.d)} {...common} />;
+  if (p.kind === "circle") return <circle cx={+p.cx} cy={+p.cy} r={+p.r} {...common} />;
+  if (p.kind === "ellipse") return <ellipse cx={+p.cx} cy={+p.cy} rx={+p.rx} ry={+p.ry} {...common} />;
+  if (p.kind === "polygon") return <polygon points={String(p.points)} {...common} />;
+  if (p.kind === "text") return <text x={+p.x} y={+p.y} fontSize={+(p.size || 10.5)} fontWeight={+(p.weight || 500)} fill={String(p.fill || "#344054")} textAnchor={(p.anchor as any) || "middle"} letterSpacing={p.spacing ? +p.spacing : undefined} style={{ paintOrder: "stroke", stroke: /#fff|#7ee|rgba\(255/.test(String(p.fill)) ? "rgba(10,39,33,.45)" : "rgba(253,253,251,.88)", strokeWidth: 2.6 }}>{String(p.text)}</text>;
+  return null;
+}
+function DgDefs({ uid }: any) {
+  const g = (id: string, stops: [string, string][]) => (<linearGradient key={id} id={uid + id} x1="0" y1="0" x2="0" y2="1">{stops.map(([o, c]) => <stop key={o} offset={o} stopColor={c} />)}</linearGradient>);
+  return (<defs>
+    {g("sky", [["0", "#eef5f8"], ["1", "#fbfcfb"]])}
+    {g("tankShell", [["0", "#e9f1f0"], [".45", "#cfdedb"], ["1", "#a9c0ba"]])}
+    {g("genBody", [["0", "#f2f7fb"], ["1", "#d7e5ef"]])}
+    {g("liqDiesel", [["0", "#3d8b7a"], ["1", "#175e4d"]])}
+    {g("liqGas", [["0", "#e8a33d"], ["1", "#b54708"]])}
+    {g("liqHeat", [["0", "#c96a2e"], ["1", "#8a3d12"]])}
+    {g("liqUsed", [["0", "#5b4a36"], ["1", "#2e2418"]])}
+    {g("liqWater", [["0", "#7fb3c8"], ["1", "#3d7a94"]])}
+    <pattern id={uid + "concrete"} width="26" height="18" patternUnits="userSpaceOnUse"><rect width="26" height="18" fill="#c9d1d6" /><circle cx="5" cy="6" r="1.3" fill="#9fb0b8" /><circle cx="17" cy="12" r="1.6" fill="#aeb9bf" /><circle cx="23" cy="4" r="1" fill="#8fa1ab" /><circle cx="10" cy="15" r="1.1" fill="#9fb0b8" /></pattern>
+    <pattern id={uid + "topsoil"} width="30" height="26" patternUnits="userSpaceOnUse"><rect width="30" height="26" fill="#8a7358" /><path d="M2 20 q6 -8 12 0 M16 10 q6 -8 12 0" stroke="#6f5a43" fill="none" strokeWidth="1.6" /></pattern>
+    <pattern id={uid + "soil"} width="34" height="30" patternUnits="userSpaceOnUse"><rect width="34" height="30" fill="#e6ddcb" /><path d="M-4 26 L14 8 M10 32 L30 12 M24 34 L40 18" stroke="#d9cba9" strokeWidth="1.2" /><circle cx="8" cy="8" r="1.4" fill="#c9b995" /><circle cx="26" cy="22" r="1.2" fill="#bfae8c" /></pattern>
+    <pattern id={uid + "gravel"} width="24" height="22" patternUnits="userSpaceOnUse"><rect width="24" height="22" fill="#efe3c2" /><circle cx="5" cy="6" r="2.6" fill="none" stroke="#d3ba7d" strokeWidth="1.3" /><circle cx="16" cy="14" r="3.2" fill="none" stroke="#cbb27a" strokeWidth="1.3" /><circle cx="21" cy="4" r="1.8" fill="none" stroke="#d3ba7d" strokeWidth="1.1" /><circle cx="9" cy="18" r="1.7" fill="none" stroke="#d3ba7d" strokeWidth="1.1" /></pattern>
+    <pattern id={uid + "brick"} width="36" height="20" patternUnits="userSpaceOnUse"><rect width="36" height="20" fill="#b98a72" /><path d="M0 0 H36 M0 10 H36 M0 20 H36 M9 0 V10 M27 0 V10 M18 10 V20" stroke="#8f6550" strokeWidth="1.4" /></pattern>
+  </defs>);
+}
+const DG_STATUS_C: Record<string, string> = { failed: "#b42318", overdue: "#b42318", "due-soon": "#dc6803", current: "#067647", "no-record": "#98a2b3" };
+function CmpTankDrawing({ tank, pins, mode, onPart }: any) {
+  const layout = tank.layout;
+  const uid = "dg" + String(tank.id).replace(/[^a-zA-Z0-9]/g, "") + "-";
+  if (!layout) return <div className="muted" style={{ fontSize: 12.5, padding: 12 }}>Diagram unavailable for this tank yet.</div>;
+  const byId: Record<string, any> = {};
+  (tank.components || []).forEach((c: any) => { byId[c.id] = c; });
+  const badgeFill = (part: any) => {
+    const c = byId[part.componentId];
+    if (mode === "coverage" && c) return c.covered ? "#067647" : "#F59E0B";
+    if (mode === "activity" && c) { const la = c.work?.last_activity; if (!la) return "#CBD5E1"; const days = (Date.now() - Date.parse(la)) / 86400000; return days <= 90 ? "#067647" : days <= 365 ? "#64748B" : "#F59E0B"; }
+    return DG_STATUS_C[part.status] || "#0c2b26";
   };
-  const pin = (p: any) => (<g key={p.c.id} onClick={p.go} style={{ cursor: "pointer" }}>
-    <circle cx={p.x} cy={p.y} r={13} fill={pinFill(p.c)} stroke="#fff" strokeWidth={2.5} />
-    <text x={p.x} y={p.y + 4} textAnchor="middle" fontSize={11.5} fontWeight={800} fill="#fff" style={{ pointerEvents: "none" }}>{p.n}</text>
-  </g>);
-  return (<svg className="dgSvg" viewBox="0 0 720 300" role="img" aria-label={(ast ? "Above-ground" : "Underground") + " tank diagram"}>
-    {!ast && (<>
-      <line x1={8} y1={84} x2={712} y2={84} stroke={M} strokeWidth={2} />
-      {Array.from({ length: 24 }, (_, i) => <line key={i} x1={14 + i * 30} y1={84} x2={4 + i * 30} y2={96} stroke={L} strokeWidth={1.4} />)}
-      <rect x={150} y={130} width={350} height={95} rx={47} fill="#EAF3EE" stroke={M} strokeWidth={2} />
-      <rect x={157} y={137} width={336} height={81} rx={40} fill="none" stroke={L} strokeWidth={1} strokeDasharray="4 3" />
-      <clipPath id={"dgf" + tank.id}><rect x={150} y={130} width={350} height={95} rx={47} /></clipPath>
-      <rect x={150} y={180} width={350} height={45} fill="#0E5C3A" fillOpacity={0.16} clipPath={"url(#dgf" + tank.id + ")"} />
-      <rect x={182} y={84} width={16} height={50} fill="#fff" stroke={M} strokeWidth={1.6} />
-      <rect x={172} y={72} width={36} height={13} rx={3} fill="#fff" stroke={M} strokeWidth={1.6} />
-      <rect x={452} y={38} width={9} height={96} fill="#fff" stroke={M} strokeWidth={1.6} />
-      <path d="M 448 38 a 8.5 8.5 0 0 1 17 0 Z" fill="#fff" stroke={M} strokeWidth={1.6} />
-      <rect x={38} y={12} width={48} height={38} rx={4} fill="#fff" stroke={M} strokeWidth={1.8} />
-      <line x1={86} y1={30} x2={238} y2={30} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
-      <line x1={238} y1={30} x2={238} y2={130} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
-      <rect x={322} y={92} width={62} height={42} fill="#fff" stroke={M} strokeWidth={1.8} />
-      <circle cx={353} cy={116} r={10} fill="none" stroke={M} strokeWidth={1.6} />
-      <path d="M 384 104 H 606" stroke={M} strokeWidth={3} fill="none" />
-      <rect x={592} y={96} width={56} height={30} fill="#fff" stroke={M} strokeWidth={1.8} />
-      <rect x={598} y={22} width={44} height={62} rx={4} fill="#fff" stroke={M} strokeWidth={1.8} />
-      <line x1={606} y1={40} x2={634} y2={40} stroke={L} strokeWidth={1.4} />
-      <rect x={532} y={76} width={32} height={8} fill="#fff" stroke={M} strokeWidth={1.4} />
-      {tank.components.some((c: any) => c.comp_type === "cathodic") && (<><ellipse cx={94} cy={212} rx={16} ry={10} fill="#fff" stroke={M} strokeWidth={1.6} /><path d="M 110 208 C 128 200, 138 196, 152 190" stroke={L} strokeWidth={1.2} strokeDasharray="4 3" fill="none" /></>)}
-    </>)}
-    {ast && (<>
-      <path d="M 92 262 V 238 H 560 V 262" fill="none" stroke={M} strokeWidth={2} />
-      <line x1={8} y1={262} x2={712} y2={262} stroke={M} strokeWidth={2} />
-      {Array.from({ length: 24 }, (_, i) => <line key={i} x1={14 + i * 30} y1={262} x2={4 + i * 30} y2={274} stroke={L} strokeWidth={1.4} />)}
-      <rect x={150} y={92} width={350} height={128} rx={14} fill="#EAF3EE" stroke={M} strokeWidth={2} />
-      <clipPath id={"dgfa" + tank.id}><rect x={150} y={92} width={350} height={128} rx={14} /></clipPath>
-      <rect x={150} y={172} width={350} height={48} fill="#0E5C3A" fillOpacity={0.16} clipPath={"url(#dgfa" + tank.id + ")"} />
-      <rect x={196} y={220} width={26} height={16} fill="#fff" stroke={M} strokeWidth={1.6} />
-      <rect x={428} y={220} width={26} height={16} fill="#fff" stroke={M} strokeWidth={1.6} />
-      <rect x={182} y={58} width={15} height={36} fill="#fff" stroke={M} strokeWidth={1.6} />
-      <rect x={162} y={186} width={40} height={34} rx={3} fill="#fff" stroke={M} strokeWidth={1.6} />
-      <rect x={452} y={46} width={9} height={48} fill="#fff" stroke={M} strokeWidth={1.6} />
-      <path d="M 448 46 a 8.5 8.5 0 0 1 17 0 Z" fill="#fff" stroke={M} strokeWidth={1.6} />
-      <rect x={38} y={36} width={48} height={38} rx={4} fill="#fff" stroke={M} strokeWidth={1.8} />
-      <line x1={62} y1={74} x2={62} y2={238} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
-      <line x1={62} y1={238} x2={238} y2={238} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
-      <line x1={238} y1={238} x2={238} y2={220} stroke={L} strokeWidth={1.2} strokeDasharray="4 3" />
-      <rect x={322} y={224} width={62} height={16} fill="#fff" stroke={M} strokeWidth={1.8} />
-      <path d="M 384 246 H 606" stroke={M} strokeWidth={3} fill="none" />
-      <rect x={592} y={228} width={56} height={18} fill="#fff" stroke={M} strokeWidth={1.8} />
-      <rect x={598} y={168} width={44} height={58} rx={4} fill="#fff" stroke={M} strokeWidth={1.8} />
-      {tank.components.some((c: any) => c.comp_type === "cathodic") && <ellipse cx={94} cy={260} rx={16} ry={9} fill="#fff" stroke={M} strokeWidth={1.6} />}
-    </>)}
-    {pins.map(pin)}
+  const fix = (p: any) => { const q = { ...p }; for (const k of ["fill", "stroke"]) if (typeof q[k] === "string" && q[k].startsWith("url(#")) q[k] = "url(#" + uid + q[k].slice(5); return q; };
+  return (<svg className="dgSvg" viewBox={`0 0 ${layout.width} ${layout.height}`} role="img" aria-label={layout.title || "Tank diagram"} style={{ width: "100%", height: "auto", display: "block", background: "#fdfdfb", borderRadius: 10 }}>
+    <DgDefs uid={uid} />
+    {(layout.primitives || []).map((p: any, i: number) => <DgPrim key={i} p={fix(p)} />)}
+    {(layout.implied || []).map((im: any, i: number) => (<g key={"im" + i}><title>{im.label} — {im.why}</title><circle cx={im.x} cy={im.y} r={9} fill="#fff" stroke="#98a2b3" strokeWidth={1.6} strokeDasharray="3 2" /><text x={im.x} y={im.y + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill="#667085">?</text></g>))}
+    {(layout.parts || []).map((part: any) => (<g key={part.componentId} onClick={(e: any) => { e.stopPropagation(); onPart && onPart(tank.id, part.componentId); }} style={{ cursor: "pointer" }}>
+      <title>{part.label} — {part.tooltip}</title>
+      <circle cx={part.x} cy={part.y} r={12} fill={badgeFill(part)} stroke="#fff" strokeWidth={2.4} />
+      <text x={part.x} y={part.y + 4} textAnchor="middle" fontSize={11} fontWeight={800} fill="#fff" style={{ pointerEvents: "none" }}>{part.n}</text>
+      {part.recentWorkOrder && <g><circle cx={part.x + 11} cy={part.y - 11} r={7.5} fill="#0c2b26" stroke="#fff" strokeWidth={1.6} /><text x={part.x + 11} y={part.y - 7.5} textAnchor="middle" fontSize={8.5} fontWeight={800} fill="#fff" style={{ pointerEvents: "none" }}>W</text></g>}
+    </g>))}
+    {(layout.disagreementMarkers || []).map((m: any, i: number) => (<g key={"dm" + i}><title>Reports disagree on {m.detail} — newest wins until overridden</title><circle cx={m.x} cy={m.y} r={8} fill="#FFFAEB" stroke="#dc6803" strokeWidth={1.6} /><text x={m.x} y={m.y + 3.5} textAnchor="middle" fontSize={10} fontWeight={800} fill="#b54708">!</text></g>))}
   </svg>);
 }
 function CmpSitePlan({ tree, mode, tanks, arranging, onMove }: any) {
@@ -6286,8 +6282,12 @@ function CmpDiagram({ tree, openTanks, onToggleTank, onJump, canEdit, facId, aft
     {tree.tanks.map((t: any) => {
       const ast = String(t.tank_type || "UST").toUpperCase() === "AST";
       const used = new Set<string>();
-      const ordered = [...t.components].sort((a: any, b: any) => DG_ORDER.indexOf(a.comp_type) - DG_ORDER.indexOf(b.comp_type));
-      const pins = ordered.map((c: any, i: number) => { const slot = dgSlot(c, used); const pos = (ast ? DG_POS_AST : DG_POS_UST)[slot] || (ast ? DG_POS_AST : DG_POS_UST).other; const off = slot === "other" ? (used.size % 4) * 34 : 0; return { c, n: i + 1, x: pos[0] + off, y: pos[1], go: (e: any) => { e?.stopPropagation?.(); go(t.id, c.id); } }; });
+      const byId: Record<string, any> = {}; t.components.forEach((c: any) => { byId[c.id] = c; });
+      const placed = [...(t.layout?.parts || []), ...(t.layout?.alsoOnRecord || [])].filter((p: any) => byId[p.componentId]).sort((a: any, b: any) => a.n - b.n);
+      const placedIds = new Set(placed.map((p: any) => p.componentId));
+      const rest = t.components.filter((c: any) => !placedIds.has(c.id));
+      const pins = [...placed.map((p: any) => ({ c: byId[p.componentId], n: p.n, go: (e: any) => { e?.stopPropagation?.(); go(t.id, p.componentId); } })),
+        ...rest.map((c: any, i: number) => ({ c, n: placed.length + i + 1, go: (e: any) => { e?.stopPropagation?.(); go(t.id, c.id); } }))];
       const open = openTanks.has(t.id);
       return (<div key={t.id} className="dgTankCard" style={t.intel?.closed ? { opacity: 0.55, filter: "grayscale(0.7)" } : undefined}>
         <div className="rowflex" style={{ gap: 10, alignItems: "baseline", flexWrap: "wrap", cursor: "pointer" }} onClick={() => onToggleTank(t.id)}>
@@ -6299,7 +6299,7 @@ function CmpDiagram({ tree, openTanks, onToggleTank, onJump, canEdit, facId, aft
           <span style={{ fontSize: 11.5, fontWeight: 800, color: col(t.status), textTransform: "uppercase", letterSpacing: ".04em" }}>{DG_WORD[t.status] || ""}</span>
           <b style={{ fontSize: 13 }}>{t.pct}% compliant</b>
         </div>
-        <div className="dgSvgWrap" onClick={() => onToggleTank(t.id)}><CmpTankDrawing tank={t} pins={pins} mode={mode} /></div>
+        <div className="dgSvgWrap" onClick={() => onToggleTank(t.id)}><CmpTankDrawing tank={t} pins={pins} mode={mode} onPart={go} /></div>{t.layout?.fuelFlow && <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}><b style={{ color: "inherit" }}>{t.layout.variant?.label || t.layout.title}</b> — {t.layout.fuelFlow}</div>}
         {!open && <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>Tap the tank to open its component schedule and full detail.</div>}
         {open && <div className="dgSched">
           {pins.map(p => (<div key={p.c.id} className="dgSchedRow" onClick={(e: any) => p.go(e)} title="Jump to this component's detail">

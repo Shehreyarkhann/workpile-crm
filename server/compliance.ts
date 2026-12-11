@@ -188,7 +188,7 @@ export function facilityTree(ws: string, facId: string): any {
     const tStatus = comps.reduce((a: string, c: any) => (DG_RANK[c.status] > DG_RANK[a] ? c.status : a), "waived");
     const tTotal = allObs.length;
     const tOk = allObs.filter(o => o.status === "compliant" || o.status === "waived").length;
-    return { ...t, components: comps, intel: tankIntel(ws, t, comps), status: comps.length ? tStatus : "compliant", pct: tTotal ? Math.round(100 * tOk / tTotal) : 100, attention: comps.filter((c: any) => c.status === "failed" || c.status === "overdue").length };
+    return { ...t, components: comps, intel: tankIntel(ws, t, comps), layout: tankDiagramLayout(ws, t, comps), status: comps.length ? tStatus : "compliant", pct: tTotal ? Math.round(100 * tOk / tTotal) : 100, attention: comps.filter((c: any) => c.status === "failed" || c.status === "overdue").length };
   });
   const facObs = (db.prepare("SELECT * FROM cmp_obligations WHERE facility_id=? ORDER BY next_due").all(facId) as any[]).map(o => obligationView2(o, todayIso));
   let siteLayout: string[] = []; try { siteLayout = JSON.parse((fac as any).site_layout || "[]"); } catch { /* none */ }
@@ -1506,4 +1506,63 @@ export function runComplianceAgent(ws: string, userId: string, name: string): an
     return { agent: name, headline: `${assumed} tank drawing(s) rest on assumptions · ${disagreements} with report disagreements`, lines };
   }
   return null;
+}
+
+// ============ v177: Hub diagram engine adapter ============
+import { buildDiagram } from "./diagram-engine.ts";
+const KIND_MAP: Record<string, string> = {
+  tank: "tank", sump: "sump", catch_basin: "catch-basin", atg: "atg", alld: "alld",
+  spill_bucket: "spill-bucket", overfill: "overfill", cathodic: "cathodic",
+  sensor: "sensor", piping: "piping", dispenser: "dispenser", stp: "stp", other: "other",
+};
+export function tankDiagramLayout(ws: string, tank: any, components: any[]): any {
+  const resolved = resolveTankFacts(ws, tank.id);
+  const parts = String(resolved.find((f: any) => f.fact_key === "part")?.value || "").split(", ").filter(Boolean);
+  const fact = (k: string) => resolved.find((f: any) => f.fact_key === k)?.value;
+  const sysFact = String(fact("system") || "").toLowerCase();
+  const systemOverride = (["oil-water-separator", "used-oil", "emergency-generator", "motor-fuel", "heating-oil", "other"].includes(sysFact) ? sysFact : undefined) as any;
+  const dt: any = {
+    id: tank.id, label: tank.label,
+    type: String(fact("tank_type") || tank.tank_type || "").toUpperCase() === "AST" ? "AST" : String(fact("tank_type") || tank.tank_type || "").toUpperCase() === "UST" ? "UST" : "",
+    capacity: tank.capacity_gal || Number(fact("capacity")) || null,
+    product: fact("product") || tank.product || "",
+    construction: fact("construction") || tank.construction || "",
+    status: String(fact("status") || "").toLowerCase() === "closed" ? "Closed" : "",
+    location: fact("location") || "", use: fact("use") || tank.label || "",
+    pumpType: fact("pump_type") || "", piping: fact("piping") || "", pipingWalls: fact("piping_walls") || "",
+    overfillDevice: fact("overfill_device") || "",
+    remoteFill: parts.some((p: string) => /remote fill/i.test(p)),
+    alarm90: parts.some((p: string) => /90%|high.level alarm/i.test(p)),
+    ventWhistle: parts.some((p: string) => /vent whistle/i.test(p)),
+    installYear: tank.install_date ? Number(String(tank.install_date).slice(0, 4)) : undefined,
+    systemOverride,
+  };
+  const dcomps = components.map((c: any) => {
+    const obs = c.obligations || [];
+    const worst = obs.some((o: any) => o.status === "failed") ? "failed"
+      : obs.some((o: any) => o.status === "overdue") ? "overdue"
+      : obs.some((o: any) => o.status === "due_soon") ? "due-soon"
+      : obs.length ? "current" : "no-record";
+    const lastWork = c.work?.last_activity;
+    return {
+      id: c.id, kind: /dispenser sump/i.test(c.label || "") ? "dispenser-sump" : (KIND_MAP[c.comp_type] || "other"),
+      label: c.label, model: c.make_model || undefined, serial: c.serial || undefined,
+      status: worst, recentWorkOrder: !!(lastWork && (Date.now() - Date.parse(lastWork)) < 365 * 86400000),
+    };
+  });
+  const handChoices: Record<string, string> = {};
+  const detailName: Record<string, string> = { tank_type: "tank type", walls: "walls", capacity: "capacity", product: "product", use: "use", pump_type: "pump type", piping_walls: "piping walls", overfill_device: "overfill device" };
+  const reportDetails: any[] = [];
+  for (const f of resolved) {
+    const dn = detailName[f.fact_key]; if (!dn) continue;
+    if (f.source === "manual") handChoices[dn] = f.value;
+    for (const h of f.history || []) if (h.source === "report") reportDetails.push({ detail: dn, value: h.value, report: "Inspection report", date: h.observed_on || "" });
+  }
+  const sumpChoice = Number(fact("sump_count")) || null;
+  try {
+    const layout = buildDiagram(dt, dcomps, { reportDetails, handChoices, sump: { handChoice: sumpChoice } });
+    return { ...layout, primitives: layout.primitives, parts: layout.parts, implied: layout.implied };
+  } catch (e: any) {
+    return null;
+  }
 }
