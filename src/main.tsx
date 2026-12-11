@@ -6190,6 +6190,30 @@ function CmpSitePlan({ tree, mode, tanks, arranging, onMove }: any) {
     </div>
   </div>);
 }
+function CmpTankIntel({ tank, canEdit, afterLayout }: any) {
+  const intel = tank.intel || {};
+  const [factKey, setFactKey] = useState("system");
+  const [factVal, setFactVal] = useState("");
+  const [msg, setMsg] = useState("");
+  const save = async (k: string, v: string) => { if (!v.trim()) return; await api(`/api/compliance/tanks/${tank.id}/facts`, { method: "POST", body: { fact_key: k, value: v.trim() } }); setMsg("Override saved — manual facts always beat report reads."); setFactVal(""); afterLayout && afterLayout(); };
+  const revert = async (fid: string) => { await api(`/api/compliance/facts/${fid}`, { method: "DELETE" }); setMsg("Override reverted to the report value."); afterLayout && afterLayout(); };
+  const FACTS: [string, string][] = [["system", "System (motor-fuel / heating-oil / emergency-generator / used-oil / oil-water-separator / other)"], ["tank_type", "Tank type (UST / AST)"], ["walls", "Walls (double / single)"], ["sump_count", "Sump count (1 / 2 / 3)"], ["pump_type", "Pump type (submersible / suction)"], ["piping", "Piping (pressurized / suction / european suction)"], ["overfill_device", "Overfill device (shut-off valve / ball float / alarm)"], ["use", "Use"], ["location", "Location"], ["status", "Status (in service / closed)"]];
+  return (<div style={{ marginTop: 12, borderTop: "1px solid var(--ds-line)", paddingTop: 10 }}>
+    <div className="secLabel">How this drawing was worked out</div>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))", gap: 12, marginTop: 6 }}>
+      <div><div style={{ fontSize: 12, fontWeight: 800, color: "#0E5C3A" }}>FACTS ON RECORD</div>{(intel.facts || []).map((f: string, i: number) => <div key={i} style={{ fontSize: 12.5, padding: "2px 0" }}>{f}</div>)}{!intel.facts?.length && <div className="muted" style={{ fontSize: 12.5 }}>No facts yet — read an inspection report or set an override.</div>}</div>
+      <div><div style={{ fontSize: 12, fontWeight: 800, color: "#B45309" }}>ASSUMED — CHECK ON SITE</div>{(intel.assumed || []).map((f: string, i: number) => <div key={i} style={{ fontSize: 12.5, padding: "2px 0" }}>{f}</div>)}{!intel.assumed?.length && <div className="muted" style={{ fontSize: 12.5 }}>Nothing assumed.</div>}</div>
+      <div><div style={{ fontSize: 12, fontWeight: 800, color: "#64748B" }}>IMPLIED PARTS — NOT ON RECORD</div>{(intel.implied || []).map((p: any, i: number) => <div key={i} style={{ fontSize: 12.5, padding: "2px 0", color: "#64748B" }}><b>{p.part}</b> — {p.why}</div>)}{!intel.implied?.length && <div className="muted" style={{ fontSize: 12.5 }}>Every implied part has a component record.</div>}</div>
+    </div>
+    {(intel.resolved_facts || []).length > 0 && <div style={{ marginTop: 10 }}><div style={{ fontSize: 12, fontWeight: 800 }}>DIAGRAM FACTS & PROVENANCE</div>
+      {intel.resolved_facts.map((f: any) => <div key={f.fact_key} style={{ fontSize: 12.5, padding: "3px 0" }}><b>{f.fact_key.replaceAll("_", " ")}</b> = {f.value} <span className="muted">({f.manual ? "manual override" : f.source_ref || "report"}{f.observed_on ? ", " + cmpD(f.observed_on) : ""})</span>{f.disagreement?.length > 0 && <span style={{ color: "#B45309", fontWeight: 700 }}> · reports disagree: {f.disagreement.map((d: any) => `${d.value} (${d.source_ref || "report"} ${cmpD(d.observed_on)})`).join(" vs ")} — newest wins unless you override</span>}{canEdit && f.manual && f.fact_id && <button className="btn ghost sm" style={{ marginLeft: 8 }} onClick={() => revert(f.fact_id)}>Revert</button>}</div>)}
+    </div>}
+    {canEdit && <div style={{ marginTop: 10 }}>
+      <div className="rowflex" style={{ gap: 8, flexWrap: "wrap" }}><span style={{ fontSize: 12.5, fontWeight: 700 }}>Sump count:</span>{[1, 2, 3].map(n => <button key={n} className={"btn sm" + (intel.sump_count === n ? "" : " ghost")} onClick={() => save("sump_count", String(n))}>{n}</button>)}<span className="muted" style={{ fontSize: 12 }}>Manual choice beats report evidence.</span></div>
+      <div className="rowflex" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}><select style={{ width: 340 }} value={factKey} onChange={e => setFactKey(e.target.value)}>{FACTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select><input style={{ width: 220 }} placeholder="Value" value={factVal} onChange={e => setFactVal(e.target.value)} /><button className="btn sm" onClick={() => save(factKey, factVal)}>Set override</button>{msg && <span className="muted" style={{ fontSize: 12.5 }}>{msg}</span>}</div>
+    </div>}
+  </div>);
+}
 function CmpDiagram({ tree, openTanks, onToggleTank, onJump, canEdit, facId, afterLayout }: any) {
   const counts = tree.counts || {};
   const [mode, setMode] = useState("system");
@@ -6199,7 +6223,7 @@ function CmpDiagram({ tree, openTanks, onToggleTank, onJump, canEdit, facId, aft
   const effOrder = order || baseOrder;
   const orderedTanks = effOrder.map(id => (tree.tanks || []).find((t: any) => t.id === id)).filter(Boolean);
   const movePad = (ix: number, dir: number) => { const n = [...effOrder]; const j = ix + dir; if (j < 0 || j >= n.length) return; [n[ix], n[j]] = [n[j], n[ix]]; setOrder(n); };
-  const saveLayout = async () => { await api("/api/compliance/facilities/" + facId, { method: "PATCH", body: JSON.stringify({ site_layout: effOrder }) }); setArranging(false); setOrder(null); afterLayout && afterLayout(); };
+  const saveLayout = async () => { await api("/api/compliance/facilities/" + facId, { method: "PATCH", body: { site_layout: effOrder } }); setArranging(false); setOrder(null); afterLayout && afterLayout(); };
   const go = (tid: string, cid: string) => onJump(tid, cid);
   const col = (s: string) => (CMP_ST[s] || CMP_ST.compliant).c;
   const LEGEND: Record<string, string> = { system: "Pin color = live compliance status of that component.", coverage: "Green pin = covered by an active contract · amber = not covered by any active contract.", activity: "Green = worked in the last 90 days · slate = within a year · amber = untouched over a year · gray = no work recorded." };
@@ -6221,11 +6245,12 @@ function CmpDiagram({ tree, openTanks, onToggleTank, onJump, canEdit, facId, aft
       const ordered = [...t.components].sort((a: any, b: any) => DG_ORDER.indexOf(a.comp_type) - DG_ORDER.indexOf(b.comp_type));
       const pins = ordered.map((c: any, i: number) => { const slot = dgSlot(c, used); const pos = (ast ? DG_POS_AST : DG_POS_UST)[slot] || (ast ? DG_POS_AST : DG_POS_UST).other; const off = slot === "other" ? (used.size % 4) * 34 : 0; return { c, n: i + 1, x: pos[0] + off, y: pos[1], go: (e: any) => { e?.stopPropagation?.(); go(t.id, c.id); } }; });
       const open = openTanks.has(t.id);
-      return (<div key={t.id} className="dgTankCard">
+      return (<div key={t.id} className="dgTankCard" style={t.intel?.closed ? { opacity: 0.55, filter: "grayscale(0.7)" } : undefined}>
         <div className="rowflex" style={{ gap: 10, alignItems: "baseline", flexWrap: "wrap", cursor: "pointer" }} onClick={() => onToggleTank(t.id)}>
           <span style={{ fontSize: 12, color: "#5B6B62" }}>{open ? "▾" : "▸"}</span>
           <b style={{ fontSize: 15 }}>{t.label}</b>
           <span className="muted" style={{ fontSize: 12.5 }}>{ast ? "Above-ground (AST)" : "Underground (UST)"} · {Number(t.capacity_gal).toLocaleString()} gal · {t.product || "—"} · installed {cmpD(t.install_date)}</span>
+          {t.intel && <span className="chip" title="System classification from product, components and report facts">{t.intel.system_label}{t.intel.mode ? " · " + t.intel.mode.replaceAll("-", " ") : ""}{t.intel.closed ? " · CLOSED" : ""}</span>}
           <span style={{ flex: 1 }} />
           <span style={{ fontSize: 11.5, fontWeight: 800, color: col(t.status), textTransform: "uppercase", letterSpacing: ".04em" }}>{DG_WORD[t.status] || ""}</span>
           <b style={{ fontSize: 13 }}>{t.pct}% compliant</b>
@@ -6244,6 +6269,7 @@ function CmpDiagram({ tree, openTanks, onToggleTank, onJump, canEdit, facId, aft
               <span className="muted" style={{ fontSize: 12, display: "block" }}>{p.c.covered ? <span style={{ color: "#0E5C3A", fontWeight: 700 }}>Covered by {p.c.covered_by.join(", ")}</span> : <span style={{ color: "#B45309", fontWeight: 700 }}>Not covered by an active contract</span>} · {p.c.work?.events || 0} records{p.c.work?.fixes?.length ? " · fix: " + String(p.c.work.fixes[0].stage).replace(/_/g, " ") : ""}{p.c.work?.value ? " · " + CMP_MONEY(p.c.work.value) + " tracked work" : ""}{p.c.work?.last_activity ? " · last activity " + cmpD(p.c.work.last_activity) : ""}</span>
             </span>
           </div>))}
+          {t.intel && <CmpTankIntel tank={t} canEdit={canEdit} afterLayout={afterLayout} />}
         </div>}
       </div>);
     })}
@@ -6509,6 +6535,13 @@ function CmpExtract({ setMsg, canEdit }: any) {
   const [facs, setFacs] = useState<any[]>([]);
   const [pick, setPick] = useState<Record<string, string>>({});
   const [scanning, setScanning] = useState(false);
+  const [reportText, setReportText] = useState("");
+  const [read, setRead] = useState<any>(null);
+  const [accept, setAccept] = useState<Record<string, boolean>>({});
+  const [readFac, setReadFac] = useState("");
+  const [reading, setReading] = useState(false);
+  const doRead = async () => { setReading(true); try { const r = await api("/api/compliance/reports/read", { method: "POST", body: { text: reportText, source_label: "Pasted inspection report" } }); setRead(r); setReadFac(r.facility_id || ""); const a: Record<string, boolean> = {}; (r.items || []).forEach((i: any) => { a[i.id] = true; }); setAccept(a); } catch (e: any) { setMsg("Could not read that report: " + (e.message || "no readable text.")); } finally { setReading(false); } };
+  const doApply = async () => { try { const ids = Object.keys(accept).filter(k => accept[k]); const r = await api(`/api/compliance/reports/${read.id}/apply`, { method: "POST", body: { accept: ids, facility_id: readFac || undefined } }); setMsg(`Report applied — ${r.applied} item(s) recorded${r.skipped?.length ? `; skipped: ${r.skipped.join("; ")}` : ""}.`); setRead(null); setReportText(""); load(); } catch (e: any) { setMsg("Could not apply: " + (e.message || "pick the facility first.")); } };
   const load = async () => { setQueue(await api("/api/compliance/extractions")); const ov = await api("/api/compliance/overview"); setFacs(ov.facilities); };
   useEffect(() => { load().catch(() => {}); }, []);
   const fld = (l: string, v: any, c?: number) => v ? <div style={{ fontSize: 13 }}><span className="muted">{l}: </span><b>{String(v)}</b>{c !== undefined && <span className="muted"> · {c}%</span>}</div> : null;
@@ -6518,6 +6551,17 @@ function CmpExtract({ setMsg, canEdit }: any) {
       <div className="cxCard"><div className="secLabel">Scan everything already in Workpile</div><p className="muted" style={{ fontSize: 13 }}>Projects, work orders, notes, proposals, inspections — and every uploaded file the system can read (PDF reports, Word documents, spreadsheets) — are scanned for compliance facts: test results, repairs, recommendations, dates. Every find lands in the review queue below with the exact source text as proof. Nothing is written until you approve it.</p>{canEdit && <button className="btn primary" disabled={scanning} onClick={async () => { setScanning(true); try { const r = await api("/api/compliance/scan", { method: "POST", body: {} }); setMsg(`Scan complete — ${r.found} new compliance fact${r.found === 1 ? "" : "s"} found${r.files_read ? `, including ${r.files_read} uploaded file${r.files_read === 1 ? "" : "s"} read` : ""}${r.skipped ? `, ${r.skipped} already queued` : ""}. Review them below.`); load(); } finally { setScanning(false); } }}>{scanning ? "Scanning…" : "Scan workspace data"}</button>}</div>
       <div className="cxCard"><div className="secLabel">Extract from a pasted document</div><input placeholder="Source label (e.g. Harbor Point proposal 2026)" value={label} onChange={e => setLabel(e.target.value)} style={{ margin: "6px 0" }} /><textarea rows={6} value={text} onChange={e => setText(e.target.value)} placeholder={"Paste a proposal, scope or tracker text — client, facility, tanks and priced services are extracted into the review queue."} style={{ width: "100%" }} />{canEdit && <button className="btn primary" style={{ marginTop: 8 }} disabled={text.trim().length < 20} onClick={async () => { await api("/api/compliance/extract", { method: "POST", body: { text, source_label: label } }); setText(""); setLabel(""); setMsg("Extracted into the review queue."); load(); }}>Extract</button>}</div>
     </div>
+    <div className="cxCard" style={{ marginTop: 12 }}><div className="secLabel">Read an inspection report</div><p className="muted" style={{ fontSize: 13 }}>Paste a tank inspection report (LIP-style or similar). It is read as a structured record — facility and tanks matched to your records, test results applied with the evidence rules (any Fail = Fail, lab Critical/Severe = Fail, tightness UST-only), checklist deficiencies and Areas of Concern extracted, diagram facts captured. You review every proposed write before anything is recorded.</p><textarea rows={5} placeholder="Paste the report text here…" value={reportText} onChange={e => setReportText(e.target.value)} style={{ width: "100%" }} />{canEdit && <button className="btn primary" style={{ marginTop: 8 }} disabled={reading || !reportText.trim()} onClick={doRead}>{reading ? "Reading…" : "Read report"}</button>}</div>
+    {read && <div className="cxCard" style={{ marginTop: 12, borderColor: "#0E5C3A" }}>
+      <div className="rowflex" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}><b style={{ fontSize: 14.5 }}>{read.parsed.type || "Inspection report"}{read.parsed.number ? " #" + read.parsed.number : ""} — {cmpD(read.parsed.date)}</b><span className="cmpPill" data-s={read.parsed.overallResult === "Fail" ? "failed" : "compliant"}><i />{(read.parsed.overallResult || "NO RESULT").toUpperCase()}</span></div>
+      <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>{read.match_how}{read.parsed.siteName ? ` · Report site: ${read.parsed.siteName}` : ""}{read.parsed.address ? ` · ${read.parsed.address}` : ""}{read.parsed.inspectors?.length ? ` · Inspector: ${read.parsed.inspectors.join(", ")}` : ""}</div>
+      {!read.facility_id && <div style={{ marginTop: 8 }}><select style={{ width: 320 }} value={readFac} onChange={e => setReadFac(e.target.value)}><option value="">Which facility does this report belong to?</option>{facs.map((f: any) => <option key={f.id} value={f.id}>{f.client_name} — {f.name}</option>)}</select></div>}
+      <div style={{ marginTop: 8 }}>{Object.values(read.tank_matches || {}).map((m: any, i: number) => <div key={i} style={{ fontSize: 12.5 }} className="muted">Tank {m.parsed.number || "?"} ({m.parsed.type || "type unknown"}{m.parsed.capacity ? ", " + Number(m.parsed.capacity).toLocaleString() + " gal" : ""}{m.parsed.product ? ", " + m.parsed.product : ""}): {m.how}</div>)}</div>
+      <div className="secLabel" style={{ marginTop: 12 }}>Proposed writes — uncheck anything that should not be recorded</div>
+      {(read.items || []).map((i: any) => <label key={i.id} className="rowflex" style={{ gap: 8, padding: "5px 0", fontSize: 13, alignItems: "flex-start", cursor: "pointer" }}><input type="checkbox" style={{ width: 16, height: 16, marginTop: 2 }} checked={!!accept[i.id]} onChange={e => setAccept({ ...accept, [i.id]: e.target.checked })} /><span><b>{i.label}</b><span className="muted"> — {i.detail}</span></span></label>)}
+      {!read.items?.length && <div className="muted" style={{ fontSize: 13 }}>Nothing recordable was found in this report.</div>}
+      <div className="rowflex" style={{ gap: 8, marginTop: 10 }}><button className="btn primary small" onClick={doApply}>Apply selected</button><button className="btn ghost small" onClick={() => setRead(null)}>Discard read</button></div>
+    </div>}
     <div className="secLabel" style={{ marginTop: 16 }}>Review queue — {queue.filter(x => x.status === "pending").length} waiting</div>
     {queue.map(ex => { const d = ex.extracted || {}; const isSig = d.kind === "signal"; return (<div key={ex.id} className="cxCard" style={{ marginTop: 10, opacity: ex.status === "pending" ? 1 : 0.65 }}>
       <div className="rowflex" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 13.5 }}>{ex.source_label}</b><span className="chip">{ex.status}</span></div>

@@ -188,7 +188,7 @@ export function facilityTree(ws: string, facId: string): any {
     const tStatus = comps.reduce((a: string, c: any) => (DG_RANK[c.status] > DG_RANK[a] ? c.status : a), "waived");
     const tTotal = allObs.length;
     const tOk = allObs.filter(o => o.status === "compliant" || o.status === "waived").length;
-    return { ...t, components: comps, status: comps.length ? tStatus : "compliant", pct: tTotal ? Math.round(100 * tOk / tTotal) : 100, attention: comps.filter((c: any) => c.status === "failed" || c.status === "overdue").length };
+    return { ...t, components: comps, intel: tankIntel(ws, t, comps), status: comps.length ? tStatus : "compliant", pct: tTotal ? Math.round(100 * tOk / tTotal) : 100, attention: comps.filter((c: any) => c.status === "failed" || c.status === "overdue").length };
   });
   const facObs = (db.prepare("SELECT * FROM cmp_obligations WHERE facility_id=? ORDER BY next_due").all(facId) as any[]).map(o => obligationView2(o, todayIso));
   let siteLayout: string[] = []; try { siteLayout = JSON.parse((fac as any).site_layout || "[]"); } catch { /* none */ }
@@ -1041,4 +1041,202 @@ export function contractReality(ws: string, facId: string, r: any): { billed_in_
     if (jobs.length) { const ph = jobs.map(() => "?").join(","); billed = Number((db.prepare(`SELECT COALESCE(SUM(total),0) t FROM invoices WHERE workspace_id=? AND job_id IN (${ph}) AND status!='void' AND substr(issued_at,1,10)>=? AND substr(issued_at,1,10)<=?`).get(ws, ...jobs, from, to) as any)?.t || 0); }
   }
   return { billed_in_term: billed, service_records: ev };
+}
+
+// ============ v172: inspection report intake ============
+import { parseInspectionReport, tankTestRecord, addressScore, normalizeTankNumber } from "./report-reader.ts";
+db.exec(`CREATE TABLE IF NOT EXISTS cmp_report_reads (id TEXT PRIMARY KEY, workspace_id TEXT, source_label TEXT, attachment_id TEXT, report_type TEXT, test_kind TEXT, report_date TEXT, facility_id TEXT, match_how TEXT, parsed TEXT, proposal TEXT, status TEXT DEFAULT 'pending', created_by TEXT, created_at TEXT, applied_at TEXT)`);
+db.exec(`CREATE TABLE IF NOT EXISTS cmp_tank_facts (id TEXT PRIMARY KEY, workspace_id TEXT, facility_id TEXT, tank_id TEXT, fact_key TEXT, value TEXT, source TEXT, source_ref TEXT, observed_on TEXT, created_by TEXT, created_at TEXT)`);
+const TEST_TO_OBL: Record<string, [string, string]> = {
+  tight: ["tank", "Tank tightness test"], line: ["piping", "Line tightness test"],
+  sump: ["sump", "Sump testing"], spill: ["spill_bucket", "Spill bucket test"],
+  overfill: ["overfill", "Overfill device inspection"], alld: ["alld", "ALLD line leak detector test"],
+  sensor: ["sensor", "Interstitial sensor test"], functionality: ["atg", "ATG operability test"],
+};
+const CLS_TO_COMP: Record<string, string> = {
+  tank: "tank", atg: "atg", "interstitial-sensor": "sensor", "sump-sensor": "sensor",
+  overfill: "overfill", "spill-bucket": "spill_bucket", sump: "sump", "dispenser-sump": "dispenser",
+  "line-leak-detector": "alld", cathodic: "cathodic", dispenser: "dispenser", piping: "piping",
+};
+export function matchFacilityForReport(ws: string, parsed: any): { facility_id: string | null; how: string } {
+  const facs = db.prepare("SELECT * FROM cmp_facilities WHERE workspace_id=? AND deleted_at IS NULL").all(ws) as any[];
+  if (parsed.pbsNumber) {
+    const byPbs = facs.find(f => f.pbs_id && String(f.pbs_id).replace(/\D/g, "") === String(parsed.pbsNumber).replace(/\D/g, "") && String(parsed.pbsNumber).replace(/\D/g, "").length >= 4);
+    if (byPbs) return { facility_id: byPbs.id, how: `PBS number ${parsed.pbsNumber} matches ${byPbs.name}.` };
+  }
+  if (parsed.address) {
+    const scored = facs.filter(f => f.address).map(f => ({ f, ...addressScore(parsed.address, f.address + (f.city ? ", " + f.city : "")) })).filter(x => x.score >= 2).sort((a, b) => b.score - a.score);
+    if (scored.length) return { facility_id: scored[0].f.id, how: `Address match (score ${scored[0].score}: ${scored[0].how}) → ${scored[0].f.name}.` };
+  }
+  if (parsed.siteName) {
+    const sn = String(parsed.siteName).toLowerCase();
+    const byName = facs.find(f => f.name.toLowerCase().includes(sn) || sn.includes(f.name.toLowerCase().split("—")[0].trim()));
+    if (byName) return { facility_id: byName.id, how: `Site name "${parsed.siteName}" matches ${byName.name}.` };
+  }
+  return { facility_id: null, how: "No facility matched by PBS, address, or name — pick the facility before applying." };
+}
+function matchTankForReport(ws: string, facilityId: string, pt: any): { tank: any | null; how: string } {
+  const tanks = db.prepare("SELECT * FROM cmp_tanks WHERE facility_id=? AND deleted_at IS NULL").all(facilityId) as any[];
+  if (!tanks.length) return { tank: null, how: "Facility has no tanks on record yet." };
+  if (pt.number) {
+    const byNum = tanks.filter(t => { const n = normalizeTankNumber(t.label).number; return n === pt.number || pt.aliases.includes(n || ""); });
+    if (byNum.length === 1) {
+      const capOk = !pt.capacity || !byNum[0].capacity_gal || Number(byNum[0].capacity_gal) === pt.capacity;
+      return { tank: byNum[0], how: capOk ? `Tank ${pt.number} matches ${byNum[0].label}${pt.capacity ? " and capacity agrees" : ""}.` : `Tank ${pt.number} matches ${byNum[0].label} by number, but capacities differ (${pt.capacity} vs ${byNum[0].capacity_gal}) — check before applying.` };
+    }
+    if (byNum.length > 1) return { tank: null, how: `${byNum.length} tanks carry number ${pt.number} — ambiguous, not joined.` };
+  }
+  if (pt.capacity && pt.product) {
+    const fits = tanks.filter(t => Number(t.capacity_gal) === pt.capacity && String(t.product || "").toLowerCase().includes(String(pt.product).toLowerCase().split(" ").pop() || ""));
+    if (fits.length === 1) return { tank: fits[0], how: `Exactly one tank fits size + product (${fits[0].label}).` };
+  }
+  if (tanks.length === 1) return { tank: tanks[0], how: `Only tank at the facility (${tanks[0].label}).` };
+  return { tank: null, how: "No tank matched by number, size, or product." };
+}
+export function readInspectionReport(ws: string, userId: string, input: { text: string; source_label?: string; attachment_id?: string; facility_id?: string }): any {
+  const parsed = parseInspectionReport(input.text || "");
+  const date = parsed.date || new Date().toISOString().slice(0, 10);
+  let facilityId = input.facility_id || null;
+  let matchHow = facilityId ? "Facility chosen by you." : "";
+  if (!facilityId) { const m = matchFacilityForReport(ws, parsed); facilityId = m.facility_id; matchHow = m.how; }
+  const items: any[] = [];
+  let n = 0;
+  const tankMatches: Record<string, any> = {};
+  for (const pt of parsed.tanks) {
+    const key = pt.number || "unnumbered";
+    const m = facilityId ? matchTankForReport(ws, facilityId, pt) : { tank: null, how: "Facility not matched yet." };
+    tankMatches[key] = { parsed: pt, tank_id: m.tank?.id || null, tank_label: m.tank?.label || null, how: m.how };
+    const rec = tankTestRecord(parsed, pt);
+    if (rec && TEST_TO_OBL[rec.test]) {
+      const [compType, oblName] = TEST_TO_OBL[rec.test];
+      items.push({ id: "i" + (++n), kind: "test_event", tank_key: key, tank_id: m.tank?.id || null, comp_type: compType, obligation_name: oblName, result: rec.result.toLowerCase(), date, label: `${oblName} — ${rec.result}`, detail: `${pt.number ? "Tank " + pt.number : "Tank"} · ${parsed.type || "inspection"} · ${date}. ${rec.how}`, proof: m.how });
+    } else if (rec) {
+      items.push({ id: "i" + (++n), kind: "note", tank_key: key, tank_id: m.tank?.id || null, date, label: `${parsed.type || "Inspection"} — ${rec.result}`, detail: `${pt.number ? "Tank " + pt.number : "Tank"} · ${date}. ${rec.how}`, proof: m.how });
+    }
+    // Diagram facts the report states about this tank.
+    const facts: [string, string][] = [];
+    if (pt.type) facts.push(["tank_type", pt.type]);
+    if (pt.capacity) facts.push(["capacity", String(pt.capacity)]);
+    if (pt.product) facts.push(["product", pt.product]);
+    if (pt.construction) facts.push(["construction", pt.construction]);
+    if (/double/i.test(pt.construction || "")) facts.push(["walls", "double"]);
+    else if (/single/i.test(pt.construction || "")) facts.push(["walls", "single"]);
+    if (pt.status) facts.push(["status", pt.status]);
+    for (const part of pt.parts) facts.push(["part", part]);
+    for (const [k, v] of facts) items.push({ id: "i" + (++n), kind: "fact", tank_key: key, tank_id: m.tank?.id || null, fact_key: k, fact_value: v, date, label: `Fact: ${k.replace(/_/g, " ")} = ${v}`, detail: `${pt.number ? "Tank " + pt.number : "Tank"} per report ${parsed.number || ""} (${date})`, proof: m.how });
+    if (!m.tank && facilityId) items.push({ id: "i" + (++n), kind: "new_tank", tank_key: key, date, label: `Add tank${pt.number ? " " + pt.number : ""} to the facility`, detail: `${pt.type || "UST"} · ${pt.capacity ? pt.capacity.toLocaleString() + " gal" : "capacity unknown"} · ${pt.product || "product unknown"} — not on record yet.`, parsed_tank: pt, proof: m.how });
+  }
+  for (const f of parsed.findings) {
+    const key = f.tankNumber || (parsed.tanks.length === 1 ? parsed.tanks[0].number || "unnumbered" : "unnumbered");
+    const tm = tankMatches[key] || {};
+    items.push({ id: "i" + (++n), kind: "finding", tank_key: key, tank_id: tm.tank_id || null, comp_type: CLS_TO_COMP[f.cls] || null, severity: f.severity, date, label: `Finding (${f.severity}): ${f.text.slice(0, 110)}`, detail: f.text, proof: tm.how || "" });
+  }
+  const id = uid("crr");
+  const proposal = { facility_id: facilityId, match_how: matchHow, tank_matches: tankMatches, items };
+  db.prepare("INSERT INTO cmp_report_reads (id,workspace_id,source_label,attachment_id,report_type,test_kind,report_date,facility_id,match_how,parsed,proposal,status,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)")
+    .run(id, ws, input.source_label || "Pasted report", input.attachment_id || null, parsed.type || "", parsed.test, date, facilityId, matchHow, JSON.stringify(parsed), JSON.stringify(proposal), userId, now());
+  return { id, parsed, ...proposal };
+}
+export function listReportReads(ws: string): any[] {
+  return (db.prepare("SELECT id, source_label, report_type, test_kind, report_date, facility_id, match_how, status, created_at FROM cmp_report_reads WHERE workspace_id=? ORDER BY created_at DESC LIMIT 30").all(ws) as any[])
+    .map(r => ({ ...r, facility_name: r.facility_id ? (db.prepare("SELECT name FROM cmp_facilities WHERE id=?").get(r.facility_id) as any)?.name || "" : "" }));
+}
+export function applyReportRead(ws: string, userId: string, readId: string, acceptIds: string[], facilityIdOverride?: string): any {
+  const row = db.prepare("SELECT * FROM cmp_report_reads WHERE id=? AND workspace_id=?").get(readId, ws) as any;
+  if (!row) return null;
+  if (row.status === "applied") return { error: "already_applied" };
+  const proposal = JSON.parse(row.proposal || "{}");
+  const facilityId = facilityIdOverride || proposal.facility_id;
+  if (!facilityId) return { error: "no_facility", message: "Pick the facility this report belongs to first." };
+  const parsed = JSON.parse(row.parsed || "{}");
+  const accept = new Set(acceptIds || []);
+  const createdTanks: Record<string, string> = {};
+  let applied = 0; const skipped: string[] = [];
+  // New tanks first so their facts/events have somewhere to land.
+  for (const item of proposal.items || []) {
+    if (!accept.has(item.id) || item.kind !== "new_tank") continue;
+    const pt = item.parsed_tank || {};
+    const t = createTank(ws, facilityId, { label: `Tank ${pt.number || "?"}${pt.product ? " — " + pt.product : ""}`, tank_type: pt.type || "UST", capacity_gal: pt.capacity || 0, product: pt.product || "", standard_set: true });
+    createdTanks[item.tank_key] = t.id; applied++;
+  }
+  const resolveTank = (item: any) => item.tank_id || createdTanks[item.tank_key] || null;
+  for (const item of proposal.items || []) {
+    if (!accept.has(item.id) || item.kind === "new_tank") continue;
+    const tankId = resolveTank(item);
+    if (item.kind === "test_event") {
+      if (!tankId) { skipped.push(item.label + " (no tank matched)"); continue; }
+      const comp = db.prepare("SELECT * FROM cmp_components WHERE tank_id=? AND comp_type=? AND deleted_at IS NULL ORDER BY label LIMIT 1").get(tankId, item.comp_type) as any;
+      const ob = comp ? db.prepare("SELECT * FROM cmp_obligations WHERE component_id=? AND name=?").get(comp.id, item.obligation_name) as any : null;
+      recordCmpEvent(ws, { facility_id: facilityId, tank_id: tankId, component_id: comp?.id || null, obligation_id: ob?.id || null, event_type: "test", event_date: item.date, result: item.result, description: `${item.label} — from inspection report${parsed.number ? " #" + parsed.number : ""} (${parsed.type || "inspection"}, ${item.date}). ${item.detail}` }, userId);
+      applied++;
+    } else if (item.kind === "finding") {
+      const comp = tankId && item.comp_type ? db.prepare("SELECT * FROM cmp_components WHERE tank_id=? AND comp_type=? AND deleted_at IS NULL ORDER BY label LIMIT 1").get(tankId, item.comp_type) as any : null;
+      recordCmpEvent(ws, { facility_id: facilityId, tank_id: tankId, component_id: comp?.id || null, event_type: "inspection", event_date: item.date, result: item.severity === "High" ? "fail" : "", description: `Finding (${item.severity}) from inspection report${parsed.number ? " #" + parsed.number : ""}: ${item.detail}` }, userId);
+      applied++;
+    } else if (item.kind === "fact") {
+      if (!tankId) { skipped.push(item.label + " (no tank matched)"); continue; }
+      db.prepare("INSERT INTO cmp_tank_facts (id,workspace_id,facility_id,tank_id,fact_key,value,source,source_ref,observed_on,created_by,created_at) VALUES (?,?,?,?,?,?,'report',?,?,?,?)")
+        .run(uid("ctf"), ws, facilityId, tankId, item.fact_key, item.fact_value, `Report ${parsed.number || row.source_label}`, item.date, userId, now());
+      applied++;
+    } else if (item.kind === "note") {
+      recordCmpEvent(ws, { facility_id: facilityId, tank_id: tankId, event_type: "inspection", event_date: item.date, result: "", description: `${item.label} — from inspection report${parsed.number ? " #" + parsed.number : ""}. ${item.detail}` }, userId);
+      applied++;
+    }
+  }
+  db.prepare("UPDATE cmp_report_reads SET status='applied', facility_id=?, applied_at=? WHERE id=?").run(facilityId, now(), readId);
+  logChange(ws, facilityId, "facility", facilityId, (db.prepare("SELECT name FROM cmp_facilities WHERE id=?").get(facilityId) as any)?.name || "", "update", `Inspection report read and applied: ${applied} item(s) recorded${skipped.length ? `, ${skipped.length} skipped` : ""}`, userId);
+  return { ok: true, applied, skipped };
+}
+
+// ============ v173: diagram intelligence wiring ============
+import { classifySystem } from "./diagram-intel.ts";
+export function resolveTankFacts(ws: string, tankId: string): any[] {
+  let rows: any[] = [];
+  try { rows = db.prepare("SELECT * FROM cmp_tank_facts WHERE workspace_id=? AND tank_id=? ORDER BY observed_on DESC, created_at DESC").all(ws, tankId) as any[]; } catch { return []; }
+  const byKey = new Map<string, any[]>();
+  for (const r of rows) { if (!byKey.has(r.fact_key)) byKey.set(r.fact_key, []); byKey.get(r.fact_key)!.push(r); }
+  const out: any[] = [];
+  for (const [key, list] of byKey) {
+    if (key === "part") continue; // parts are a set, not a single value
+    const manual = list.find(r => r.source === "manual");
+    const reportRows = list.filter(r => r.source !== "manual");
+    const values = [...new Set(reportRows.map(r => String(r.value).toLowerCase()))];
+    const winner = manual || reportRows[0];
+    out.push({
+      fact_key: key, value: winner?.value ?? null, source: winner?.source || null,
+      source_ref: winner?.source_ref || null, observed_on: winner?.observed_on || null,
+      fact_id: winner?.id || null, manual: !!manual,
+      disagreement: values.length > 1 ? reportRows.map(r => ({ value: r.value, source_ref: r.source_ref, observed_on: r.observed_on })) : [],
+      history: list.map(r => ({ id: r.id, value: r.value, source: r.source, source_ref: r.source_ref, observed_on: r.observed_on })),
+    });
+  }
+  const parts = [...new Set(rows.filter(r => r.fact_key === "part").map(r => r.value))];
+  if (parts.length) out.push({ fact_key: "part", value: parts.join(", "), source: "report", manual: false, disagreement: [], history: [] });
+  return out;
+}
+export function tankIntel(ws: string, tank: any, components: any[]): any {
+  const resolved = resolveTankFacts(ws, tank.id);
+  const factMap: Record<string, string> = {};
+  for (const f of resolved) if (f.value != null) factMap[f.fact_key] = String(f.value);
+  const decision = classifySystem(tank, components, factMap);
+  return { ...decision, resolved_facts: resolved, sump_count: factMap.sump_count ? Number(factMap.sump_count) : null, closed: /closed|out of service|removed/i.test(String(factMap.status || tank.status || "")) };
+}
+export function setTankFact(ws: string, userId: string, tankId: string, factKey: string, value: string): any {
+  const tank = db.prepare("SELECT * FROM cmp_tanks WHERE id=? AND workspace_id=?").get(tankId, ws) as any;
+  if (!tank) return null;
+  const allowed = ["tank_type", "walls", "capacity", "product", "use", "pump_type", "piping", "piping_walls", "overfill_device", "system", "sump_count", "location", "status", "construction"];
+  if (!allowed.includes(factKey)) return { error: "bad_fact" };
+  const id = uid("ctf");
+  db.prepare("INSERT INTO cmp_tank_facts (id,workspace_id,facility_id,tank_id,fact_key,value,source,source_ref,observed_on,created_by,created_at) VALUES (?,?,?,?,?,?,'manual','Manual override',?,?,?)")
+    .run(id, ws, tank.facility_id, tankId, factKey, String(value).slice(0, 120), new Date().toISOString().slice(0, 10), userId, now());
+  logChange(ws, tank.facility_id, "tank", tankId, tank.label, "update", `Diagram fact override: ${factKey.replace(/_/g, " ")} = ${value} (manual beats report reads)`, userId);
+  return { ok: true, id };
+}
+export function revertTankFact(ws: string, userId: string, factId: string): any {
+  const row = db.prepare("SELECT * FROM cmp_tank_facts WHERE id=? AND workspace_id=? AND source='manual'").get(factId, ws) as any;
+  if (!row) return null;
+  db.prepare("DELETE FROM cmp_tank_facts WHERE id=?").run(factId);
+  const tank = db.prepare("SELECT label FROM cmp_tanks WHERE id=?").get(row.tank_id) as any;
+  logChange(ws, row.facility_id, "tank", row.tank_id, tank?.label || "", "update", `Diagram fact override reverted: ${row.fact_key.replace(/_/g, " ")} back to report value`, userId);
+  return { ok: true };
 }
