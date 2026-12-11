@@ -933,7 +933,7 @@ export function processContractAlerts(): { fired: number } {
       if (v.days_left == null) continue;
       const fac = db.prepare("SELECT name FROM cmp_facilities WHERE id=?").get(r.facility_id) as any;
       const cli = db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(r.client_id) as any;
-      const bucket = v.days_left < 0 ? "contract_expired" : v.days_left <= 7 ? "contract_7" : v.days_left <= 30 ? "contract_30" : v.days_left <= 60 ? "contract_60" : "";
+      const bucket = v.days_left < 0 ? "contract_expired" : v.days_left <= 7 ? "contract_7" : v.days_left <= 30 ? "contract_30" : v.days_left <= 60 ? "contract_60" : v.days_left <= 90 ? "contract_90" : v.days_left <= 180 ? "contract_180" : "";
       if (!bucket) continue;
       const seen = db.prepare("SELECT id FROM cmp_alerts WHERE obligation_id=? AND kind=?").get(r.id, bucket);
       if (seen) continue;
@@ -1238,5 +1238,108 @@ export function revertTankFact(ws: string, userId: string, factId: string): any 
   db.prepare("DELETE FROM cmp_tank_facts WHERE id=?").run(factId);
   const tank = db.prepare("SELECT label FROM cmp_tanks WHERE id=?").get(row.tank_id) as any;
   logChange(ws, row.facility_id, "tank", row.tank_id, tank?.label || "", "update", `Diagram fact override reverted: ${row.fact_key.replace(/_/g, " ")} back to report value`, userId);
+  return { ok: true };
+}
+
+// ============ v174: scope/priority, renewals runway, data-to-fix ============
+try { db.exec("ALTER TABLE cmp_obligations ADD COLUMN scope TEXT DEFAULT 'ours'"); } catch { /* exists */ }
+try { db.exec("ALTER TABLE cmp_obligations ADD COLUMN priority TEXT"); } catch { /* exists */ }
+db.exec(`CREATE TABLE IF NOT EXISTS cmp_data_issues (id TEXT PRIMARY KEY, workspace_id TEXT, code TEXT, severity TEXT, facility_id TEXT, tank_id TEXT, component_id TEXT, obligation_id TEXT, title TEXT, detail TEXT, suggested_fix TEXT, status TEXT DEFAULT 'open', found_at TEXT, resolved_at TEXT, resolved_by TEXT)`);
+export function derivedPriority(status: string): string {
+  return status === "failed" ? "P1" : status === "overdue" ? "P2" : status === "due_soon" ? "P3" : "P4";
+}
+export function setObligationScope(ws: string, userId: string, obligationId: string, scope?: string, priority?: string): any {
+  const ob = db.prepare("SELECT * FROM cmp_obligations WHERE id=? AND workspace_id=?").get(obligationId, ws) as any;
+  if (!ob) return null;
+  if (scope && !["ours", "follow_up", "not_ours"].includes(scope)) return { error: "bad_scope" };
+  if (priority && !["P1", "P2", "P3", "P4"].includes(priority)) return { error: "bad_priority" };
+  db.prepare("UPDATE cmp_obligations SET scope=COALESCE(?,scope), priority=COALESCE(?,priority) WHERE id=?").run(scope || null, priority || null, obligationId);
+  return { ok: true };
+}
+export function renewalsRunway(ws: string): any {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const items: any[] = [];
+  const contracts = db.prepare("SELECT * FROM cmp_contracts WHERE workspace_id=? AND status!='ended' AND ends_on IS NOT NULL").all(ws) as any[];
+  for (const r of contracts) {
+    const v = contractView(r, todayIso);
+    if (v.days_left == null || v.days_left > 365) continue;
+    const fac = db.prepare("SELECT name FROM cmp_facilities WHERE id=?").get(r.facility_id) as any;
+    const cli = db.prepare("SELECT name FROM cmp_clients WHERE id=?").get(r.client_id) as any;
+    items.push({ kind: "contract", id: r.id, title: r.title, facility_id: r.facility_id, facility_name: fac?.name || "", client_name: cli?.name || "", ends_on: r.ends_on, days_left: v.days_left, annual_value: r.annual_value, bucket: v.days_left < 0 ? "lapsed" : v.days_left <= 30 ? "30" : v.days_left <= 60 ? "60" : v.days_left <= 90 ? "90" : v.days_left <= 180 ? "180" : "365", notice_by: addMonths(r.ends_on, -3) });
+  }
+  const filings = db.prepare("SELECT o.*, f.name fac_name, c.name client_name FROM cmp_obligations o JOIN cmp_facilities f ON f.id=o.facility_id JOIN cmp_clients c ON c.id=f.client_id WHERE o.workspace_id=? AND o.component_id IS NULL AND o.next_due IS NOT NULL AND f.deleted_at IS NULL").all(ws) as any[];
+  for (const o of filings) {
+    const days = Math.round((new Date(o.next_due).getTime() - new Date(todayIso).getTime()) / 86400000);
+    if (days > 365) continue;
+    items.push({ kind: "filing", id: o.id, title: o.name, facility_id: o.facility_id, facility_name: o.fac_name, client_name: o.client_name, ends_on: o.next_due, days_left: days, annual_value: null, bucket: days < 0 ? "lapsed" : days <= 30 ? "30" : days <= 60 ? "60" : days <= 90 ? "90" : days <= 180 ? "180" : "365", notice_by: addMonths(o.next_due, -3) });
+  }
+  items.sort((a, b) => a.days_left - b.days_left);
+  const buckets: Record<string, number> = {};
+  for (const i of items) buckets[i.bucket] = (buckets[i.bucket] || 0) + 1;
+  return { items, buckets };
+}
+export function runDataChecks(ws: string): { found: number; open: number } {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const issues: any[] = [];
+  const add = (code: string, severity: string, title: string, detail: string, fix: string, refs: any = {}) => issues.push({ code, severity, title, detail, suggested_fix: fix, ...refs });
+  const facs = db.prepare("SELECT f.*, c.name client_name FROM cmp_facilities f JOIN cmp_clients c ON c.id=f.client_id WHERE f.workspace_id=? AND f.deleted_at IS NULL").all(ws) as any[];
+  for (const f of facs) {
+    if (!f.pbs_id) add("facility_no_pbs", "medium", `${f.name} has no PBS number`, "Reports can't be matched to this facility by PBS, and filings can't be tied to the registration.", "Add the PBS registration number from the certificate.", { facility_id: f.id });
+    if (!f.address) add("facility_no_address", "medium", `${f.name} has no street address`, "Inspection reports match by address first — without one they need a manual pick every time.", "Add the street address as it appears on reports.", { facility_id: f.id });
+    const tanks = db.prepare("SELECT * FROM cmp_tanks WHERE facility_id=? AND deleted_at IS NULL").all(f.id) as any[];
+    const labels = new Map<string, number>();
+    for (const t of tanks) labels.set(t.label.toLowerCase(), (labels.get(t.label.toLowerCase()) || 0) + 1);
+    for (const t of tanks) {
+      const refs = { facility_id: f.id, tank_id: t.id };
+      if (!t.capacity_gal) add("tank_no_capacity", "medium", `${t.label} has no capacity`, "Capacity is how report tanks join to records when numbers are ambiguous.", "Set capacity from the PBS registration or a report.", refs);
+      if (!t.product) add("tank_no_product", "low", `${t.label} has no product`, "Product drives system classification on the diagram.", "Set the stored product.", refs);
+      if (!t.tank_type) add("tank_unknown_type", "high", `${t.label} type unknown (UST/AST)`, "Diagram layout and tightness rules depend on it.", "Confirm UST vs AST on site or from a report; set an override if reports disagree.", refs);
+      if ((labels.get(t.label.toLowerCase()) || 0) > 1) add("duplicate_tank_label", "high", `Duplicate tank label "${t.label}" at ${f.name}`, "Two tanks share a label — report matching can join the wrong one.", "Rename one tank to its report number.", refs);
+      const comps = db.prepare("SELECT * FROM cmp_components WHERE tank_id=? AND deleted_at IS NULL").all(t.id) as any[];
+      for (const c of comps) {
+        const crefs = { facility_id: f.id, tank_id: t.id, component_id: c.id };
+        const obs = db.prepare("SELECT * FROM cmp_obligations WHERE component_id=?").all(c.id) as any[];
+        if (!obs.length && (OBL_TEMPLATES[c.comp_type] || []).length) add("component_no_obligations", "high", `${c.label} has no obligations`, "A tracked component with no due dates is invisible to compliance.", "Re-add the component or check its type.", crefs);
+        if (["atg", "alld"].includes(c.comp_type) && !c.serial) add("component_no_serial", "low", `${c.label} has no serial number`, "Serials prove which unit a test report belongs to.", "Record make/model + serial from the console.", crefs);
+        for (const o of obs) {
+          const status = obligationStatus(o, todayIso);
+          const orefs = { ...crefs, obligation_id: o.id };
+          if (!o.next_due && !o.waived) add("obligation_no_due_date", "medium", `${o.name} (${c.label}) has no due date`, "No record and no due date reads as compliant forever.", "Record the last test date or set the due date.", orefs);
+          if (status === "failed") {
+            const fix = db.prepare("SELECT id FROM cmp_links WHERE obligation_id=? AND stage NOT IN ('recorded','declined')").get(o.id);
+            if (!fix) add("failed_no_fix", "high", `${o.name} failed with no fix in flight (${f.name})`, "A failed test with no corrective proposal is the highest-risk open item.", "Propose the fix from the facility record.", orefs);
+          }
+          if (status === "overdue" && (o.scope || "ours") === "ours") {
+            const fix = db.prepare("SELECT id FROM cmp_links WHERE obligation_id=? AND stage NOT IN ('recorded','declined')").get(o.id);
+            if (!fix) add("overdue_no_proposal", "medium", `${o.name} overdue with no proposal (${f.name})`, "Overdue work with nothing quoted tends to stay overdue.", "Add it to a proposal or mark scope follow-up/not-ours.", orefs);
+          }
+        }
+      }
+    }
+    const contracts = db.prepare("SELECT * FROM cmp_contracts WHERE facility_id=? AND status!='ended'").all(f.id) as any[];
+    for (const r of contracts) {
+      if (!r.ends_on) add("contract_no_end_date", "medium", `Contract "${r.title}" has no end date`, "No end date means no expiry alert and no renewal runway.", "Set the term end from the signed agreement.", { facility_id: f.id });
+      else if (r.ends_on < todayIso) add("contract_expired_still_active", "high", `Contract "${r.title}" ended ${r.ends_on} but is still active`, "Coverage shows as active when it has lapsed.", "Renew it or end it so coverage reads true.", { facility_id: f.id });
+    }
+  }
+  const gaps = coverageGaps(ws);
+  if (gaps.totals.uncovered_components > 0) add("uncovered_components", "medium", `${gaps.totals.uncovered_components} components have no contract behind them`, `Across ${gaps.totals.facilities_exposed} facilities — the upsell list.`, "Open the coverage-gaps widget and quote coverage.", {});
+  const future = db.prepare("SELECT COUNT(*) c FROM cmp_events WHERE workspace_id=? AND event_date > ?").get(ws, todayIso) as any;
+  if (future.c > 0) add("event_future_dated", "medium", `${future.c} compliance event(s) dated in the future`, "Future-dated tests push due dates out wrongly.", "Correct the event dates.", {});
+  const staleReads = db.prepare("SELECT COUNT(*) c FROM cmp_report_reads WHERE workspace_id=? AND status='pending' AND created_at < datetime('now','-7 days')").get(ws) as any;
+  if (staleReads.c > 0) add("report_read_stale", "low", `${staleReads.c} inspection report read(s) waiting over a week`, "Read but never applied — the record is missing those results.", "Apply or discard them in Extract & scan.", {});
+  // Replace open issues with the fresh set; keep resolved history.
+  db.prepare("DELETE FROM cmp_data_issues WHERE workspace_id=? AND status='open'").run(ws);
+  for (const i of issues) db.prepare("INSERT INTO cmp_data_issues (id,workspace_id,code,severity,facility_id,tank_id,component_id,obligation_id,title,detail,suggested_fix,status,found_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'open',?)")
+    .run(uid("cdi"), ws, i.code, i.severity, i.facility_id || null, i.tank_id || null, i.component_id || null, i.obligation_id || null, i.title, i.detail, i.suggested_fix, now());
+  return { found: issues.length, open: issues.length };
+}
+export function listDataIssues(ws: string): any[] {
+  return db.prepare("SELECT * FROM cmp_data_issues WHERE workspace_id=? AND status='open' ORDER BY CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, found_at DESC").all(ws) as any[];
+}
+export function resolveDataIssue(ws: string, userId: string, id: string, status: string): any {
+  const row = db.prepare("SELECT * FROM cmp_data_issues WHERE id=? AND workspace_id=?").get(id, ws) as any;
+  if (!row) return null;
+  db.prepare("UPDATE cmp_data_issues SET status=?, resolved_at=?, resolved_by=? WHERE id=?").run(status === "dismissed" ? "dismissed" : "fixed", now(), userId, id);
   return { ok: true };
 }

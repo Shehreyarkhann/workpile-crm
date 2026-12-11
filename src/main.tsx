@@ -5962,7 +5962,7 @@ function CmpObRow({ o, goFac, canEdit, setMsg, after }: any) {
       <div style={{ fontSize: 13.5, fontWeight: 650 }}>{o.name} <span style={{ fontWeight: 500, color: o.status === "failed" || o.status === "overdue" ? "#B91C1C" : "var(--ds-mut)" }}>· due {cmpD(o.next_due)}</span></div>
       <div className="muted" style={{ fontSize: 12.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{o.client_name} · {o.facility_name} · {o.tank_label} · {o.component_label}{o.last_event?.description ? ` — ${o.last_event.description}` : ""}</div>
     </div>
-    <span className="rowflex" style={{ gap: 8, flexShrink: 0 }}><CmpChip status={o.status} />{(o.status === "failed" || o.status === "overdue") && canEdit && <button className="btn small" disabled={busy} onClick={propose}>{busy ? "…" : "Propose fix"}</button>}</span>
+    <span className="rowflex" style={{ gap: 8, flexShrink: 0, alignItems: "center" }}><span className="chip" title="Priority — P1 failed, P2 overdue, P3 due soon, P4 routine (settable)">{o.priority || (o.status === "failed" ? "P1" : o.status === "overdue" ? "P2" : o.status === "due_soon" ? "P3" : "P4")}</span>{canEdit ? <select style={{ width: 118, fontSize: 12 }} value={o.scope || "ours"} title="Whose obligation is this?" onChange={async e => { await api(`/api/compliance/obligations/${o.id}/scope`, { method: "PATCH", body: { scope: e.target.value } }); setMsg && setMsg("Scope updated."); after && after(); }}><option value="ours">Ours</option><option value="follow_up">Follow-up</option><option value="not_ours">Not ours</option></select> : (o.scope && o.scope !== "ours" ? <span className="chip">{o.scope === "follow_up" ? "Follow-up" : "Not ours"}</span> : null)}<CmpChip status={o.status} />{(o.status === "failed" || o.status === "overdue") && canEdit && <button className="btn small" disabled={busy} onClick={propose}>{busy ? "…" : "Propose fix"}</button>}</span>
   </div>);
 }
 
@@ -5992,10 +5992,39 @@ function CmpDeletedWidget() {
     {items.slice(0, 8).map(d => <div key={d.entity_type + d.id} className="cxRow" style={{ fontSize: 13 }}><b>{d.label}</b> <span className="muted">({d.entity_type}) · {d.facility_name} · removed {cmpD(d.deleted_at)}</span> <button className="btn ghost sm" style={{ marginLeft: 8 }} onClick={async () => { await api("/api/compliance/restore", { method: "POST", body: JSON.stringify({ entity_type: d.entity_type, id: d.id }) }); load(); }}>Restore</button></div>)}
   </div>);
 }
+function CmpRenewalsWidget({ goFac }: any) {
+  const [r, setR] = useState<any>(null);
+  useEffect(() => { api("/api/compliance/renewals").then(setR).catch(() => {}); }, []);
+  if (!r || !r.items.length) return null;
+  const bar = (d: number) => Math.max(2, Math.min(100, Math.round((Math.max(d, 0) / 365) * 100)));
+  const col = (d: number) => d < 0 ? "#B91C1C" : d <= 30 ? "#B91C1C" : d <= 90 ? "#B45309" : "#0E5C3A";
+  return (<div className="cxCard"><div className="cxCardH"><div className="secLabel">Renewals runway — contracts & filings, next 12 months</div></div>
+    {r.items.slice(0, 8).map((i: any) => <div key={i.kind + i.id} className="cxRow" style={{ fontSize: 13, cursor: "pointer" }} onClick={() => goFac(i.facility_id)}>
+      <div className="rowflex" style={{ justifyContent: "space-between", gap: 8 }}><span><b>{i.title}</b> <span className="muted">· {i.facility_name} · {i.client_name}</span></span><span style={{ fontWeight: 800, color: col(i.days_left), whiteSpace: "nowrap" }}>{i.days_left < 0 ? `lapsed ${-i.days_left}d ago` : `${i.days_left}d left`}</span></div>
+      <div style={{ height: 6, background: "var(--ds-hover)", borderRadius: 99, marginTop: 5 }}><div style={{ height: 6, width: bar(i.days_left) + "%", background: col(i.days_left), borderRadius: 99 }} /></div>
+      <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>{i.kind === "contract" ? "Contract" : "Filing"} ends {cmpD(i.ends_on)}{i.annual_value ? ` · ${CMP_MONEY(i.annual_value)}/yr` : ""} · renewal notice by {cmpD(i.notice_by)}</div>
+    </div>)}
+  </div>);
+}
+function CmpDataFixWidget({ goFac, canEdit, setMsg }: any) {
+  const [items, setItems] = useState<any[]>([]);
+  const [ran, setRan] = useState(false);
+  const load = () => { api("/api/compliance/data-issues").then(setItems).catch(() => {}); };
+  useEffect(() => { load(); }, []);
+  const sevC: Record<string, string> = { high: "#B91C1C", medium: "#B45309", low: "#64748B" };
+  return (<div className="cxCard"><div className="cxCardH"><div className="secLabel">Data to fix — {items.length} open</div>{canEdit && <button className="btn ghost small" onClick={async () => { const r = await api("/api/compliance/data-checks/run", { method: "POST", body: {} }); setRan(true); setMsg(`Data checks complete — ${r.found} issue(s) found.`); load(); }}>Run checks</button>}</div>
+    {!items.length && <div className="muted" style={{ fontSize: 13, padding: "6px 0" }}>{ran ? "Clean — no data issues found." : "Run the checks to audit records: missing PBS numbers, duplicate tanks, failed tests with no fix, expired contracts still active, and more."}</div>}
+    {items.slice(0, 8).map(i => <div key={i.id} className="cxRow" style={{ fontSize: 13 }}>
+      <div className="rowflex" style={{ justifyContent: "space-between", gap: 8 }}><span style={{ cursor: i.facility_id ? "pointer" : "default" }} onClick={() => i.facility_id && goFac(i.facility_id)}><span style={{ fontWeight: 800, color: sevC[i.severity], fontSize: 11, textTransform: "uppercase" }}>{i.severity}</span> <b>{i.title}</b></span>{canEdit && <span className="rowflex" style={{ gap: 6 }}><button className="btn ghost sm" onClick={async () => { await api(`/api/compliance/data-issues/${i.id}/resolve`, { method: "POST", body: { status: "fixed" } }); load(); }}>Fixed</button><button className="btn ghost sm" onClick={async () => { await api(`/api/compliance/data-issues/${i.id}/resolve`, { method: "POST", body: { status: "dismissed" } }); load(); }}>Dismiss</button></span>}</div>
+      <div className="muted" style={{ fontSize: 12.5 }}>{i.detail} <b>Fix:</b> {i.suggested_fix}</div>
+    </div>)}
+    {items.length > 8 && <div className="muted" style={{ fontSize: 12.5, paddingTop: 6 }}>+ {items.length - 8} more — fix the top ones and re-run.</div>}
+  </div>);
+}
 function CmpDash({ ov, setMsg, goFac, canEdit, reload, setTab }: any) {
-  const [widgets, setWidgets] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("wp_cmp_widgets") || "null") || ["attention", "fixes", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries", "changes", "gaps", "deleted"]; } catch { return ["attention", "fixes", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries", "changes", "gaps", "deleted"]; } });
+  const [widgets, setWidgets] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("wp_cmp_widgets") || "null") || ["attention", "fixes", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries", "changes", "gaps", "deleted", "renewals", "datafix"]; } catch { return ["attention", "fixes", "due", "facilities", "proposals", "counties", "repairs", "activity", "expiries", "changes", "gaps", "deleted", "renewals", "datafix"]; } });
   const [custom, setCustom] = useState(false);
-  const WDEF: [string, string][] = [["attention", "Needs attention"], ["fixes", "Fixes in flight"], ["due", "Due in 60 days"], ["facilities", "Facilities"], ["proposals", "Open proposals"], ["counties", "County board"], ["repairs", "Repairs"], ["activity", "Recent activity"], ["expiries", "Filings & expiries"], ["changes", "Asset changes"], ["gaps", "Coverage gaps"], ["deleted", "Recently deleted"]];
+  const WDEF: [string, string][] = [["attention", "Needs attention"], ["fixes", "Fixes in flight"], ["due", "Due in 60 days"], ["facilities", "Facilities"], ["proposals", "Open proposals"], ["counties", "County board"], ["repairs", "Repairs"], ["activity", "Recent activity"], ["expiries", "Filings & expiries"], ["changes", "Asset changes"], ["gaps", "Coverage gaps"], ["deleted", "Recently deleted"], ["renewals", "Renewals runway"], ["datafix", "Data to fix"]];
   const toggleW = (k: string) => { const n = widgets.includes(k) ? widgets.filter(x => x !== k) : [...widgets, k]; setWidgets(n); localStorage.setItem("wp_cmp_widgets", JSON.stringify(n)); };
   if (!ov) return <div className="card" style={{ marginTop: 14 }}>Loading…</div>;
   if (!ov.facilities.length) return (<div className="card" style={{ marginTop: 14 }}><b>No compliance data yet.</b><p className="muted" style={{ fontSize: 13 }}>Load the sample portfolio to see the module working, or add your first client and facility in the Facilities tab.</p><button className="btn primary" onClick={async () => { await api("/api/compliance/seed-demo", { method: "POST", body: {} }); setMsg("Sample portfolio loaded."); reload(); }}>Load sample data</button></div>);
@@ -6014,6 +6043,8 @@ function CmpDash({ ov, setMsg, goFac, canEdit, reload, setTab }: any) {
       {widgets.includes("changes") && <CmpChangesWidget goFac={goFac} />}
       {widgets.includes("gaps") && <CmpGapsWidget goFac={goFac} />}
       {widgets.includes("deleted") && <CmpDeletedWidget />}
+      {widgets.includes("renewals") && <CmpRenewalsWidget goFac={goFac} />}
+      {widgets.includes("datafix") && <CmpDataFixWidget goFac={goFac} canEdit={canEdit} setMsg={setMsg} />}
       {widgets.includes("activity") && <div className="cxCard"><div className="cxCardH"><div className="secLabel">Recent activity</div></div>{(ov.activity || []).map((e: any) => <div key={e.id} className="cxRow" style={{ fontSize: 13, cursor: "pointer" }} onClick={() => e.facility_id && goFac(e.facility_id)}><b>{cmpD(e.event_date)}</b> · {e.facility_name} · {e.tank_label || ""} {e.component_label || ""} — <span style={{ textTransform: "capitalize" }}>{e.event_type}</span>{e.result ? ` (${e.result})` : ""}<div className="muted">{e.description}</div></div>)}</div>}
     </div>
     {widgets.includes("facilities") && <div className="cxCard" style={{ marginTop: 12, padding: "16px 10px" }}><div className="cxCardH" style={{ padding: "0 8px" }}><div className="secLabel">Facilities</div><span className="muted" style={{ fontSize: 12 }}>{ov.facilities.length} sites</span></div><div style={{ overflowX: "auto" }}><table className="cxTable"><thead><tr><th>Facility</th><th>Client</th><th>County</th><th style={{ textAlign: "center" }}>Tanks</th><th>Compliance</th><th>Status</th></tr></thead><tbody>{ov.facilities.map((f: any) => <tr key={f.id} onClick={() => goFac(f.id)} style={{ cursor: "pointer" }}><td><b>{f.name}</b><div className="muted" style={{ fontSize: 12 }}>{f.city}</div></td><td>{f.client_name}</td><td>{f.county}</td><td style={{ textAlign: "center", fontVariantNumeric: "tabular-nums" }}>{f.tanks}</td><td><CmpBar pct={f.compliance_pct} /></td><td>{f.counts.failed ? <span className="cmpPill" data-s="failed"><i />{f.counts.failed} failed</span> : f.counts.overdue ? <span className="cmpPill" data-s="overdue"><i />{f.counts.overdue} overdue</span> : f.counts.due_soon ? <span className="cmpPill" data-s="due_soon"><i />{f.counts.due_soon} due soon</span> : <span className="cmpPill" data-s="compliant"><i />On track</span>}</td></tr>)}</tbody></table></div></div>}
