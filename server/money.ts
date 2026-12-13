@@ -14,7 +14,9 @@ export function signedProposalFor(ws: string, leadId: string) {
 
 export function jobMoney(ws: string, job: any) {
   const signed = job.lead_id ? signedProposalFor(ws, job.lead_id) : null;
-  const contract = r2(signed ? Number(signed.total || 0) : Number(job.value || 0));
+  const contractBase = r2(signed ? Number(signed.total || 0) : Number(job.value || 0));
+  const contract = job.contract_override != null ? r2(Number(job.contract_override)) : contractBase;
+  const contract_source = job.contract_override != null ? "edited" : signed ? "signed proposal" : "typed value";
   const coApproved = r2(((db.prepare("SELECT COALESCE(SUM(delta_total),0) AS s FROM change_orders WHERE workspace_id=? AND job_id=? AND status='approved'").get(ws, job.id) as any)?.s) || 0);
   const revised = r2(contract + coApproved);
   const invoiced = r2(((db.prepare("SELECT COALESCE(SUM(total),0) AS s FROM invoices WHERE workspace_id=? AND job_id=? AND status NOT IN ('draft','void')").get(ws, job.id) as any)?.s) || 0);
@@ -41,7 +43,7 @@ export function jobMoney(ws: string, job: any) {
     return { id: w.id, display_no: `${job.project_no}-W${String(w.seq).padStart(2, "0")}`, title: w.title, status: w.status, percent_complete: w.percent_complete || 0, labor: l, materials: m, expenses: ex, cost_total: r2(l + m + ex) };
   });
   return {
-    contract, change_orders: coApproved, revised, invoiced, collected,
+    contract, contract_base: contractBase, contract_source, change_orders: coApproved, revised, invoiced, collected,
     labor_cost: labor, materials_cost: materials, expenses_cost: expenses, actual_cost,
     budget_cost, margin, margin_pct: revised > 0 ? Math.round((margin / revised) * 1000) / 10 : null,
     projected_margin, projected_margin_pct: revised > 0 && projected_margin != null ? Math.round((projected_margin / revised) * 1000) / 10 : null,

@@ -2255,6 +2255,23 @@ function InvoiceRow({ inv, onChanged }: any) {
   const [history, setHistory] = useState<any[] | null>(null);
   const [paying, setPaying] = useState(false);
   const [msg, setMsg] = useState("");
+  const [editing, setEditing] = useState<any[] | null>(null);
+  const [editTax, setEditTax] = useState("");
+  const [editDue, setEditDue] = useState("");
+  const [editPay, setEditPay] = useState<any>(null);
+  const saveInvoice = async () => {
+    try {
+      const r = await api(`/api/invoices/${inv.id}`, { method: "PATCH", body: { lines: editing, tax_rate: Number(editTax) || 0, due_date: editDue || null } });
+      toast(`${inv.number} updated — total ${money(r.total)} ✓`); setEditing(null); onChanged && onChanged();
+    } catch (e: any) { setMsg(e.serverMessage || e.message); }
+  };
+  const savePayment = async () => {
+    try {
+      const r = await api(`/api/payments/${editPay.id}`, { method: "PATCH", body: { amount: Number(editPay.amount), method: editPay.method, reference: editPay.reference, received_at: editPay.received_at, note: editPay.note } });
+      toast(r.unallocated > 0 ? `Payment updated — ${money(r.unallocated)} couldn't be allocated (no open balance) ✓` : "Payment updated ✓");
+      setEditPay(null); loadHistory(); onChanged && onChanged();
+    } catch (e: any) { setMsg(e.serverMessage || e.message); }
+  };
   const pill = INV_PILL[inv.display_status || inv.status] || INV_PILL.sent;
   const loadHistory = () => { api(`/api/invoices/${inv.id}/payments`).then(setHistory).catch(() => setHistory([])); };
   const toggle = () => { const next = !open; setOpen(next); if (next && history === null) loadHistory(); };
@@ -2288,14 +2305,54 @@ function InvoiceRow({ inv, onChanged }: any) {
             {p.recorded_by && <span className="muted">by {p.recorded_by}</span>}
             {p.note && <span className="muted">{p.note}</span>}
             {p.voided_at ? <span style={{ color: "#991B1B", fontWeight: 700 }}>Voided{p.void_reason ? ` — ${p.void_reason}` : ""}</span>
-              : <button className="btn ghost sm" onClick={() => voidPayment(p)}>Void</button>}
+              : <><button className="btn ghost sm" onClick={() => setEditPay({ id: p.id, amount: p.amount, method: p.method || "check", reference: p.reference || "", received_at: String(p.paid_at || "").slice(0, 10), note: p.note || "" })}>Edit</button>
+                <button className="btn ghost sm" onClick={() => voidPayment(p)}>Void</button></>}
           </div>))}
       {msg && <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 6 }}>{msg}</div>}
       <div className="rowflex" style={{ gap: 8, marginTop: 12, flexWrap: "wrap" }}>
         {inv.balance > 0 && !["void", "draft"].includes(inv.status) && !paying && <button className="btn small" onClick={() => setPaying(true)}>Record payment</button>}
+        {inv.status !== "void" && !editing && <button className="btn ghost small" onClick={() => { setEditing((inv.lines || []).map((l: any) => ({ description: l.description || "", qty: l.qty ?? 1, price: l.price ?? l.amount ?? 0 }))); setEditTax(String(inv.tax_rate || 0)); setEditDue(String(inv.due_at || "").slice(0, 10)); }}>Edit invoice</button>}
         {inv.link && <a className="btn ghost small" href={inv.link} target="_blank" rel="noreferrer">View invoice</a>}
         <InvoiceActions inv={inv} onDone={onChanged} />
       </div>
+      {editing && <div style={{ border: "1px solid var(--ds-line)", borderRadius: 12, padding: 14, marginTop: 12, maxWidth: 680 }}>
+        <b style={{ fontSize: 13.5 }}>Edit {inv.number}</b>
+        {editing.map((l: any, i: number) => <div key={i} className="rowflex" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+          <input style={{ flex: 3, minWidth: 180 }} placeholder="Description" value={l.description} onChange={e => { const n = [...editing]; n[i] = { ...l, description: e.target.value }; setEditing(n); }} />
+          <input style={{ width: 70 }} type="number" placeholder="Qty" value={l.qty} onChange={e => { const n = [...editing]; n[i] = { ...l, qty: e.target.value }; setEditing(n); }} />
+          <input style={{ width: 110 }} type="number" placeholder="Price $" value={l.price} onChange={e => { const n = [...editing]; n[i] = { ...l, price: e.target.value }; setEditing(n); }} />
+          <b style={{ minWidth: 90, textAlign: "right", fontSize: 13 }}>{money((Number(l.qty) || 0) * (Number(l.price) || 0))}</b>
+          <button className="btn ghost sm" onClick={() => setEditing(editing.filter((_: any, j: number) => j !== i))}>✕</button>
+        </div>)}
+        <div className="rowflex" style={{ gap: 10, marginTop: 10, flexWrap: "wrap", alignItems: "end" }}>
+          <button className="btn ghost small" onClick={() => setEditing([...editing, { description: "", qty: 1, price: "" }])}>+ Add line</button>
+          <label className="f">Tax %<input style={{ width: 80 }} type="number" value={editTax} onChange={e => setEditTax(e.target.value)} /></label>
+          <label className="f">Due date<input type="date" value={editDue} onChange={e => setEditDue(e.target.value)} /></label>
+          <b style={{ fontSize: 14 }}>New total {money(editing.reduce((s: number, l: any) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0) * (1 + (Number(editTax) || 0) / 100))}</b>
+        </div>
+        {inv.paid_amount > 0 && <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>{money(inv.paid_amount)} already collected — the total can't go below that.</div>}
+        <div className="rowflex" style={{ gap: 8, marginTop: 10 }}>
+          <button className="btn small" onClick={saveInvoice}>Save invoice</button>
+          <button className="btn ghost small" onClick={() => setEditing(null)}>Cancel</button>
+        </div>
+      </div>}
+      {editPay && <div style={{ border: "1px solid var(--ds-line)", borderRadius: 12, padding: 14, marginTop: 12, maxWidth: 680 }}>
+        <b style={{ fontSize: 13.5 }}>Edit payment</b>
+        <div className="rowflex" style={{ gap: 10, marginTop: 8, flexWrap: "wrap", alignItems: "end" }}>
+          <label className="f">Amount $<input style={{ width: 120 }} type="number" value={editPay.amount} onChange={e => setEditPay({ ...editPay, amount: e.target.value })} /></label>
+          <label className="f">Method<select value={editPay.method} onChange={e => setEditPay({ ...editPay, method: e.target.value })}>
+            <option value="check">Check</option><option value="ach">ACH / bank transfer</option><option value="card">Card</option><option value="cash">Cash</option><option value="money_order">Money order</option><option value="other">Other</option>
+          </select></label>
+          <label className="f">Reference<input style={{ width: 110 }} value={editPay.reference} onChange={e => setEditPay({ ...editPay, reference: e.target.value })} /></label>
+          <label className="f">Date received<input type="date" value={editPay.received_at} onChange={e => setEditPay({ ...editPay, received_at: e.target.value })} /></label>
+          <label className="f">Note<input style={{ width: 150 }} value={editPay.note} onChange={e => setEditPay({ ...editPay, note: e.target.value })} /></label>
+        </div>
+        <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>Changing the amount re-applies it oldest-first; balances update everywhere.</div>
+        <div className="rowflex" style={{ gap: 8, marginTop: 10 }}>
+          <button className="btn small" onClick={savePayment}>Save payment</button>
+          <button className="btn ghost small" onClick={() => setEditPay(null)}>Cancel</button>
+        </div>
+      </div>}
       {paying && <RecordPaymentPanel invoice={inv} close={() => setPaying(false)} onDone={() => { loadHistory(); onChanged && onChanged(); }} />}
     </div>}
   </div>);
@@ -4649,6 +4706,63 @@ function StartProjectModal({ jobId, candidates, close, onStarted }: any) {
     <div className="rowflex" style={{ gap: 8, marginTop: 10 }}><button className="btn" disabled={!chosen.length} onClick={start}>▶ Start {chosen.length > 1 ? chosen.length + " work orders" : "work order"}</button><button className="btn ghost" onClick={close}>Cancel</button></div>
   </div></div>);
 }
+// Project modal money section — one clear picture: contract, invoiced,
+// collected, balance due; then the invoices themselves; billing setup
+// (tax + payment plan) folded away until needed.
+function ProjectInvoices({ id, j, d, load, setMsg }: any) {
+  const [setup, setSetup] = useState(false);
+  const [editContract, setEditContract] = useState<any>(null);
+  const m = d.money || {};
+  const saveContract = async (amount: any) => {
+    try { await api(`/api/jobs/${id}/contract`, { method: "PATCH", body: { amount, reason: editContract?.reason || null } }); toast(amount === null ? "Contract back to the signed/typed figure ✓" : "Contract updated ✓"); setEditContract(null); load(); }
+    catch (e: any) { setMsg(e.serverMessage || e.message); }
+  };
+  const invs = (d.invoices || []).filter((x: any) => x.status !== "void");
+  const invoiced = invs.filter((x: any) => x.status !== "draft").reduce((s: number, x: any) => s + (x.total || 0), 0);
+  const collected = invs.reduce((s: number, x: any) => s + (x.paid_amount || 0), 0);
+  const due = invs.filter((x: any) => !["draft", "paid"].includes(x.status)).reduce((s: number, x: any) => s + Math.max(0, x.balance || 0), 0);
+  const contract = m.contract ?? j.value ?? null;
+  const stat = (label: string, val: string, color?: string) => <div style={{ minWidth: 0 }}>
+    <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: ".06em", color: "var(--muted)", textTransform: "uppercase" }}>{label}</div>
+    <div style={{ fontSize: 19, fontWeight: 800, fontVariantNumeric: "tabular-nums", color: color || "var(--text)" }}>{val}</div>
+  </div>;
+  return <div>
+    <div className="rowflex" style={{ alignItems: "center", marginTop: 16 }}>
+      <h4 style={{ margin: 0, flex: 1 }}>Invoices & payments</h4>
+      <button className="btn ghost small" onClick={() => setSetup(s => !s)}>{setup ? "Hide billing setup" : "Billing setup"}</button>
+      {!(d.invoices || []).some((x: any) => ["sent", "partially_paid"].includes(x.status)) && j.stage !== "CANCELLED" &&
+        <button className="btn small" onClick={async () => { try { await api(`/api/jobs/${j.id}/invoice`, { method: "POST", body: {} }); load(); } catch (e: any) { setMsg(e.serverMessage || e.message); } }}>Create invoice</button>}
+    </div>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 12, margin: "10px 0 4px" }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: ".06em", color: "var(--muted)", textTransform: "uppercase" }}>Contract{m.change_orders > 0 ? ` + ${money(m.change_orders)} COs` : ""}</div>
+        <div className="rowflex" style={{ gap: 8, alignItems: "baseline" }}>
+          <span style={{ fontSize: 19, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{contract != null ? money(m.revised ?? contract) : "—"}</span>
+          <button className="btn ghost sm" onClick={() => setEditContract({ amount: contract ?? "", reason: "" })}>Edit</button>
+        </div>
+        <div className="muted" style={{ fontSize: 11.5 }}>{m.contract_source === "edited" ? <>edited figure · <button className="btn ghost sm" style={{ padding: 0, fontSize: 11.5 }} onClick={() => saveContract(null)}>back to {money(m.contract_base)}</button></> : m.contract_source || ""}</div>
+      </div>
+      {stat("Invoiced", money(invoiced))}
+      {stat("Collected", money(collected), collected > 0 ? "#067647" : undefined)}
+      {stat("Balance due", money(due), due > 0 ? "#b42318" : undefined)}
+    </div>
+    {editContract && <div className="rowflex" style={{ gap: 10, margin: "8px 0", flexWrap: "wrap", alignItems: "end", border: "1px solid var(--ds-line)", borderRadius: 12, padding: 14 }}>
+      <label className="f">Contract total $<input style={{ width: 150 }} type="number" value={editContract.amount} onChange={e => setEditContract({ ...editContract, amount: e.target.value })} /></label>
+      <label className="f">Reason (optional)<input style={{ width: 220 }} placeholder="e.g. negotiated total" value={editContract.reason} onChange={e => setEditContract({ ...editContract, reason: e.target.value })} /></label>
+      <button className="btn small" onClick={() => saveContract(Number(editContract.amount))}>Save contract</button>
+      <button className="btn ghost small" onClick={() => setEditContract(null)}>Cancel</button>
+      <span className="muted" style={{ fontSize: 12.5 }}>Approved change orders add on top. Invoiced, collected and balance due follow the invoices and payments below.</span>
+    </div>}
+    {d.deposits && d.deposits.taken > 0 && <p className="muted" style={{ margin: "4px 0 8px", fontSize: 12.5 }}>Deposits: <b>{money(d.deposits.taken)}</b> collected · {money(d.deposits.applied)} applied{d.deposits.available > 0 ? ` · ${money(d.deposits.available)} still available as credit` : ""}</p>}
+    {setup && <div style={{ border: "1px solid var(--line)", borderRadius: 12, padding: "10px 14px", margin: "8px 0" }}>
+      <JobBilling jobId={id} job={j} invoices={d.invoices} onDone={load} />
+      <JobExpenses jobId={id} onDone={load} />
+    </div>}
+    {(d.invoices || []).length === 0 && <p className="muted" style={{ margin: "8px 0" }}>No invoices yet on this project.</p>}
+    {(d.invoices || []).map((inv: any) => <InvoiceRow key={inv.id} inv={{ ...inv, display_status: inv.status === "paid" ? "paid" : inv.status === "void" ? "void" : inv.status === "draft" ? "draft" : inv.overdue ? "overdue" : inv.status, days_overdue: inv.due_at ? Math.max(0, Math.floor((Date.now() - new Date(inv.due_at).getTime()) / 86400000)) : 0 }} onDone={load} />)}
+    {(d.invoices || []).some((x: any) => x.balance > 0 && !["void", "draft", "paid"].includes(x.status)) && <RecordPaymentPanel projectInvoices={d.invoices} jobId={id} onDone={load} />}
+  </div>;
+}
 function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) {
   const [d, setD] = useState<any>(null); const [tab, setTab] = useState("overview"); const [msg, setMsg] = useState(""); const [timeSheet, setTimeSheet] = useState(false); const [packetOpen, setPacketOpen] = useState(false); const tabsRef = useRef<any>(null); const [startPick, setStartPick] = useState<any>(null);
   const goTab = (t: string) => { setTab(t); setTimeout(() => { try { tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }, 60); };
@@ -4729,13 +4843,7 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) 
       {(d.emails || []).length > 0 && <div className="card" style={{ marginTop: 12 }}><h3 style={{ marginTop: 0 }}>Client emails on this job</h3>{(d.emails || []).map((e: any) => <div key={e.id} style={{ padding: "6px 0", borderBottom: "1px solid #eef2f7" }}><b>{e.subject || "(no subject)"}</b> <span className="muted">· {e.from_name || e.from_email} · {dt(e.created_at)}</span><div className="muted" style={{ fontSize: 12.5 }}>{String(e.body || "").slice(0, 220)}</div></div>)}</div>}
       <JobFiles jobId={id} />
       <ProjectFiles jobId={id} />
-      <h4 style={{ marginTop: 16 }}>Invoices</h4>
-      <JobBilling jobId={id} job={j} invoices={d.invoices} onDone={load} />
-      <JobExpenses jobId={id} onDone={load} />
-      {d.deposits && d.deposits.taken > 0 && <p className="muted" style={{ margin: "2px 0 8px" }}>Deposits on this project: <b>{money(d.deposits.taken)}</b> collected · {money(d.deposits.applied)} applied to invoices{d.deposits.available > 0 ? <> · <b>{money(d.deposits.available)}</b> still available as credit</> : ""}</p>}
-      {(d.invoices || []).map((inv: any) => <InvoiceRow key={inv.id} inv={{ ...inv, display_status: inv.status === "paid" ? "paid" : inv.status === "void" ? "void" : inv.status === "draft" ? "draft" : inv.overdue ? "overdue" : inv.status, days_overdue: inv.overdue && inv.due_at ? Math.max(0, Math.floor((Date.now() - Date.parse(inv.due_at)) / 86400000)) : 0 }} onChanged={load} />)}
-      {(d.invoices || []).some((x: any) => x.balance > 0 && !["void", "draft", "paid"].includes(x.status)) && <RecordPaymentPanel projectInvoices={d.invoices} jobId={id} onDone={load} />}
-      {!(d.invoices || []).some((x: any) => ["sent", "partially_paid"].includes(x.status)) && j.stage !== "CANCELLED" && <button className="btn ghost small" onClick={async () => { try { await api(`/api/jobs/${j.id}/invoice`, { method: "POST", body: {} }); toast("Invoice created ✓"); load(); } catch (e: any) { setMsg(e.message); } }}>Create invoice ({money(j.value)})</button>}
+      <ProjectInvoices id={id} j={j} d={d} load={load} setMsg={setMsg} />
       <p className="muted" style={{ margin: "12px 0 2px" }}>Project <b>{j.project_no || "—"}</b> · revision <b>-{String(j.project_iter ?? 0).padStart(2, "0")}</b> — the original contract is -00; every approved change order advances the revision.</p>
       <h4>Change orders</h4>
       {d.change_orders.map((c: any) => <p key={c.id} style={{ margin: "5px 0" }}><b>{money(c.delta_total)}</b> — {c.delta_scope} · <span className="tinyBadge">{c.status}</span>{c.status === "approved" && c.project_iter != null ? <span className="tinyBadge">rev -{String(c.project_iter).padStart(2, "0")}</span> : ""} {c.status === "draft" && <button className="btn ghost small" onClick={async () => { await api(`/api/change-orders/${c.id}/status`, { method: "POST", body: { status: "approved" } }); setMsg("Change order approved — added to the job value ✓"); load(); }}>Approve (adds to job value)</button>}</p>)}

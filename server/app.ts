@@ -1097,6 +1097,102 @@ app.get("/api/invoices", requireAuth, (req: any, res) => {
     return v;
   }));
 });
+
+// v180: editable money — every number editable at its source, derived
+// numbers recompute. Contract override, invoice lines, payment re-allocation.
+app.patch("/api/jobs/:id/contract", requireAuth, modGate("jobs", "edit"), (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const j = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(req.params.id, ws) as any;
+  if (!j) return res.status(404).json({ error: { code: "not_found" } });
+  const b = req.body || {};
+  if (b.amount === null || b.amount === "") {
+    db.prepare("UPDATE jobs SET contract_override=NULL, contract_override_reason=NULL, updated_at=? WHERE id=?").run(now(), j.id);
+    audit(ws, req.user.id, "job.contract_edit", "job", j.id, { from: j.contract_override, to: null, reset: true });
+    return res.json({ ok: true, contract: jobMoney(ws, { ...j, contract_override: null }).contract, source: jobMoney(ws, { ...j, contract_override: null }).contract_source });
+  }
+  const amount = Math.round(Number(b.amount) * 100) / 100;
+  if (!(amount >= 0)) return res.status(422).json({ error: { code: "bad_amount", message: "Contract amount must be zero or more." } });
+  db.prepare("UPDATE jobs SET contract_override=?, contract_override_reason=?, updated_at=? WHERE id=?").run(amount, String(b.reason || "").slice(0, 300) || null, now(), j.id);
+  audit(ws, req.user.id, "job.contract_edit", "job", j.id, { from: j.contract_override, to: amount, reason: b.reason || null });
+  res.json({ ok: true, contract: amount, source: "edited" });
+});
+app.patch("/api/invoices/:id", requireAuth, modGate("jobs", "edit"), (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const inv = db.prepare("SELECT * FROM invoices WHERE id=? AND workspace_id=?").get(req.params.id, ws) as any;
+  if (!inv) return res.status(404).json({ error: { code: "not_found" } });
+  if (inv.status === "void") return res.status(422).json({ error: { code: "invoice_void", message: "A voided invoice is locked history — create a new one instead." } });
+  const b = req.body || {};
+  let lines: any[]; try { lines = JSON.parse(inv.lines || "[]"); } catch { lines = []; }
+  if (Array.isArray(b.lines)) {
+    lines = b.lines.filter((l: any) => l && String(l.description || "").trim()).map((l: any) => ({
+      description: String(l.description).slice(0, 300),
+      qty: Math.max(0, Number(l.qty) || 1),
+      price: Math.round((Number(l.price) || 0) * 100) / 100,
+    }));
+    if (!lines.length) return res.status(422).json({ error: { code: "no_lines", message: "An invoice needs at least one line." } });
+  }
+  const subtotal = Math.round(lines.reduce((s: number, l: any) => s + l.qty * l.price, 0) * 100) / 100;
+  const taxRate = b.tax_rate !== undefined ? Math.max(0, Number(b.tax_rate) || 0) : Number(inv.tax_rate || 0);
+  const taxAmount = Math.round(subtotal * taxRate) / 100;
+  const total = Math.round((subtotal + taxAmount) * 100) / 100;
+  const paid = Number(inv.paid_amount || 0);
+  if (total < paid - 0.005) return res.status(422).json({ error: { code: "below_collected", message: `$${paid.toLocaleString()} is already collected on ${inv.number} — the total can't go below that. Void or edit the payment first.` } });
+  const status = inv.status === "draft" ? "draft" : paid >= total - 0.005 && total > 0 ? "paid" : paid > 0 ? "partially_paid" : "sent";
+  const due = b.due_date !== undefined ? (b.due_date || null) : (inv.due_at ?? null);
+  db.prepare("UPDATE invoices SET lines=?, subtotal=?, tax_rate=?, tax_amount=?, total=?, status=?, due_at=? WHERE id=?")
+    .run(JSON.stringify(lines), subtotal, taxRate, taxAmount, total, status, due, inv.id);
+  audit(ws, req.user.id, "invoice.edit", "invoice", inv.id, { number: inv.number, from_total: inv.total, to_total: total, from_status: inv.status, to_status: status });
+  res.json({ ok: true, total, subtotal, tax_amount: taxAmount, status, balance: Math.round((total - paid) * 100) / 100 });
+});
+app.patch("/api/payments/:id", requireAuth, modGate("jobs", "edit"), (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const p = db.prepare("SELECT * FROM payments WHERE id=? AND workspace_id=?").get(req.params.id, ws) as any;
+  if (!p) return res.status(404).json({ error: { code: "not_found" } });
+  if (p.voided_at || p.status === "void") return res.status(422).json({ error: { code: "payment_void", message: "A voided payment is locked history — record a new one instead." } });
+  const b = req.body || {};
+  const sets: string[] = []; const vals: any[] = [];
+  if (b.method !== undefined) { sets.push("method=?"); vals.push(String(b.method).slice(0, 40)); }
+  if (b.reference !== undefined) { sets.push("reference=?"); vals.push(String(b.reference || "").slice(0, 80) || null); }
+  if (b.note !== undefined) { sets.push("note=?"); vals.push(String(b.note || "").slice(0, 300) || null); }
+  if (b.received_at) { sets.push("paid_at=?"); vals.push(String(b.received_at).slice(0, 10) + "T12:00:00Z"); }
+  let unallocated = 0;
+  if (b.amount !== undefined && Math.round(Number(b.amount) * 100) !== Math.round(Number(p.amount) * 100)) {
+    const amount = Math.round(Number(b.amount) * 100) / 100;
+    if (!(amount > 0)) return res.status(422).json({ error: { code: "bad_amount", message: "Payment amount must be more than zero — void it instead to remove it." } });
+    // Reverse this payment's allocations, then re-allocate the new amount
+    // oldest-first across the same invoices (plus its direct invoice).
+    const allocs = db.prepare("SELECT * FROM payment_allocations WHERE payment_id=? AND workspace_id=?").all(p.id, ws) as any[];
+    const invIds = [...new Set([...allocs.map((a: any) => a.invoice_id), ...(p.invoice_id ? [p.invoice_id] : [])])];
+    for (const a of allocs) {
+      const inv = db.prepare("SELECT * FROM invoices WHERE id=?").get(a.invoice_id) as any;
+      if (!inv) continue;
+      const paid = Math.max(0, Math.round((Number(inv.paid_amount || 0) - Number(a.amount || 0)) * 100) / 100);
+      const status = inv.status === "void" || inv.status === "draft" ? inv.status : paid >= Number(inv.total) - 0.005 && Number(inv.total) > 0 ? "paid" : paid > 0 ? "partially_paid" : "sent";
+      db.prepare("UPDATE invoices SET paid_amount=?, status=? WHERE id=?").run(paid, status, inv.id);
+    }
+    db.prepare("DELETE FROM payment_allocations WHERE payment_id=? AND workspace_id=?").run(p.id, ws);
+    let remaining = amount;
+    const targets = invIds.map(id => db.prepare("SELECT * FROM invoices WHERE id=? AND workspace_id=?").get(id, ws) as any)
+      .filter((i: any) => i && !["void", "draft"].includes(i.status))
+      .sort((x: any, y: any) => String(x.issued_at || x.created_at).localeCompare(String(y.issued_at || y.created_at)));
+    for (const inv of targets) {
+      if (remaining <= 0.005) break;
+      const bal = Math.round((Number(inv.total) - Number(inv.paid_amount || 0)) * 100) / 100;
+      if (bal <= 0) continue;
+      const take = Math.min(bal, remaining);
+      db.prepare("INSERT INTO payment_allocations (id,workspace_id,payment_id,invoice_id,amount,created_at) VALUES (?,?,?,?,?,?)").run(uid("alloc"), ws, p.id, inv.id, take, now());
+      const paid = Math.round((Number(inv.paid_amount || 0) + take) * 100) / 100;
+      const status = paid >= Number(inv.total) - 0.005 ? "paid" : "partially_paid";
+      db.prepare("UPDATE invoices SET paid_amount=?, status=? WHERE id=?").run(paid, status, inv.id);
+      remaining = Math.round((remaining - take) * 100) / 100;
+    }
+    unallocated = remaining;
+    sets.push("amount=?"); vals.push(amount);
+    audit(ws, req.user.id, "payment.edit", "payment", p.id, { from: p.amount, to: amount, unallocated });
+  }
+  if (sets.length) db.prepare(`UPDATE payments SET ${sets.join(",")} WHERE id=?`).run(...vals, p.id);
+  res.json({ ok: true, unallocated });
+});
 app.get("/api/invoices/summary", requireAuth, (req: any, res) => {
   const ws = req.user.workspace_id;
   const open = db.prepare("SELECT total, paid_amount, due_at, status FROM invoices WHERE workspace_id=? AND status NOT IN ('void','paid','draft')").all(ws) as any[];
@@ -3016,7 +3112,7 @@ app.post("/api/public/backlog-audit", (req: any, res) => { const rows = Array.is
 app.get("/audit", (_req: any, res) => { res.setHeader("Content-Type", "text/html"); res.send(AUDIT_PAGE); });
 app.get("/api/admin/activation", requireAuth, requirePlatformAdmin, (_req: any, res) => { const wss = db.prepare("SELECT id, name, plan, created_at FROM workspaces ORDER BY created_at").all() as any[]; const M = ["has_leads", "has_proposals", "has_decided_approval", "has_jobs", "has_won", "has_team"]; const rows = wss.map(w => { const c = (sql: string) => (db.prepare(sql).get(w.id) as any)?.c || 0; return { workspace: w.name, plan: w.plan, has_leads: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=?") > 0, has_proposals: c("SELECT COUNT(*) c FROM proposals WHERE workspace_id=?") > 0, has_decided_approval: c("SELECT COUNT(*) c FROM approvals WHERE workspace_id=? AND decision IS NOT NULL") > 0, has_jobs: c("SELECT COUNT(*) c FROM jobs WHERE workspace_id=?") > 0, has_won: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=? AND state='WON'") > 0, has_team: c("SELECT COUNT(*) c FROM users WHERE workspace_id=?") > 1 }; }); const summary: any = {}; for (const m of M) summary[m] = rows.length ? Math.round(1000 * rows.filter(r => (r as any)[m]).length / rows.length) / 10 : 0; res.json({ workspaces: rows, milestone_pct: summary }); });
 app.get("/api/metrics/periods", requireAuth, (req: any, res) => { const ws = req.user.workspace_id; const dow = (new Date().getUTCDay() + 6) % 7; const monday = new Date(Date.now() - dow * 86400000); monday.setUTCHours(0, 0, 0, 0); const thisStart = monday.toISOString(); const lastStart = new Date(monday.getTime() - 7 * 86400000).toISOString(); const win = (a: string, b: string | null) => { const c = (sql: string, ...p: any[]) => (db.prepare(sql).get(...p) as any)?.v || 0; const cond = (col: string) => b ? `${col}>=? AND ${col}<?` : `${col}>=?`; const args = b ? [ws, a, b] : [ws, a]; return { leads_created: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND ${cond("created_at")}`, ...args), proposals_sent: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND ${cond("sent_at")}`, ...args), proposals_live: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='live' AND ${cond("sent_at")}`, ...args), proposals_test_mode: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='test' AND ${cond("sent_at")}`, ...args), won: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND state='WON' AND ${cond("updated_at")}`, ...args), jobs_created: c(`SELECT COUNT(*) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args), signed_value: c(`SELECT COALESCE(SUM(value),0) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args) }; }; res.json({ this_week: win(thisStart, null), last_week: win(lastStart, thisStart), week_start: thisStart, note: "Event counts by timestamp in each window (Mon–Sun UTC). Won is counted when the lead entered WON (updated_at); signed value sums jobs created in the window." }); });
-export const APP_VERSION = "v179";
+export const APP_VERSION = "v180";
 app.get("/api/health/deep", (_req: any, res) => { let dbOk = true; try { db.prepare("SELECT 1").get(); } catch { dbOk = false; } res.json({ ok: dbOk, db: dbOk ? "ok" : "error", version: APP_VERSION, jobs: jobStats(), outbox_pending: outboxPending(), time: now() }); });
 app.get("/api/admin/platform", requireAuth, requirePlatformAdmin, (_req: any, res) => { res.json({ workspaces: (db.prepare("SELECT COUNT(*) c FROM workspaces").get() as any).c, users: (db.prepare("SELECT COUNT(*) c FROM users").get() as any).c, jobs: jobStats(), outbox_pending: outboxPending(), dead_jobs: db.prepare("SELECT id, kind, attempts, last_error, created_at FROM background_jobs WHERE status='dead' ORDER BY created_at DESC LIMIT 10").all(), dead_deliveries: (db.prepare("SELECT COUNT(*) c FROM outcome_deliveries WHERE last_status IN ('dead','dead_letter','failed') AND superseded_at IS NULL").get() as any).c }); });
 app.post("/api/admin/impersonate", requireAuth, requirePlatformAdmin, (req: any, res) => {
