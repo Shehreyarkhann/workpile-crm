@@ -721,7 +721,19 @@ export function registerHome(app: any, requireAuth: any) {
         return res.json({ ok: true, message: "Invoice " + inv.number + " paid in full ✓ ($" + balance.toLocaleString() + " recorded)" }); }
       if (kind === "doc") { const d = raw("documents"); if (!d) return res.status(404).json({ error: { code: "not_found" } }); db.prepare("UPDATE documents SET status='received', received_at=?, expires_at=NULL WHERE id=?").run(now(), d.id); return res.json({ ok: true, message: `Document renewed/received ✓ — ${d.name} is on file.` }); }
       if (kind === "job") { const j = raw("jobs"); if (!j) return res.status(404).json({ error: { code: "not_found" } });
-        if (j.stage === "SCHEDULED") { db.prepare("UPDATE jobs SET stage='IN_PROGRESS', stage_changed_at=?, updated_at=? WHERE id=?").run(now(), now(), j.id); return res.json({ ok: true, message: "Job started ✓ — it's now In Progress." }); }
+        // v178: project start = work order start, even from the calendar.
+        if (j.stage === "SCHEDULED" || j.stage === "AWAITING_SCHEDULING") {
+          const today = new Date().toISOString().slice(0, 10);
+          const startable = db.prepare("SELECT * FROM work_orders WHERE job_id=? AND workspace_id=? AND status IN ('planned','scheduled') ORDER BY scheduled_start IS NULL, scheduled_start").all(j.id, wsId) as any[];
+          if (!startable.length) return res.status(422).json({ error: { code: "no_work_orders", message: "This project has no startable work order — open the project and add/start one there." } });
+          const todays = startable.filter(w => String(w.scheduled_start || "").slice(0, 10) === today);
+          const pick = todays.length ? todays : (startable.length === 1 ? startable : []);
+          if (!pick.length) return res.status(422).json({ error: { code: "pick_work_order", message: `${startable.length} work orders could start — open the project to choose which one starts now.` } });
+          for (const w of pick) db.prepare("UPDATE work_orders SET status='in_progress', updated_at=? WHERE id=?").run(now(), w.id);
+          db.prepare("UPDATE jobs SET stage='IN_PROGRESS', stage_changed_at=?, updated_at=? WHERE id=?").run(now(), now(), j.id);
+          return res.json({ ok: true, message: `Project started — ${pick.map(w => w.title).join(", ")} in progress ✓` }); }
+        if (j.stage === "IN_PROGRESS") { const open = db.prepare("SELECT title FROM work_orders WHERE job_id=? AND workspace_id=? AND status NOT IN ('completed','cancelled')").all(j.id, wsId) as any[];
+          if (open.length) return res.status(422).json({ error: { code: "work_orders_open", message: `${open.length} work order(s) still open (${open.map(o => o.title).join(", ")}) — complete them and the project completes itself.` } }); }
         if (j.stage === "IN_PROGRESS") { db.prepare("UPDATE jobs SET stage='WORK_COMPLETED', stage_changed_at=?, updated_at=? WHERE id=?").run(now(), now(), j.id); lcJobDone(wsId, { ...j, stage: "WORK_COMPLETED" }); return res.json({ ok: true, message: "Work marked complete ✓ — next step is the paperwork." }); }
         return res.status(422).json({ error: { code: "not_completable", message: `A job in ${String(j.stage).replaceAll("_", " ")} is advanced from the job itself.` } }); }
       if (kind === "expiry") { const p = raw("proposals"); if (!p) return res.status(404).json({ error: { code: "not_found" } }); const nd = new Date(new Date(p.expires_at || Date.now()).getTime() + 14 * 86400000).toISOString(); db.prepare("UPDATE proposals SET expires_at=? WHERE id=?").run(nd, p.id); return res.json({ ok: true, message: `Proposal validity extended to ${nd.slice(0, 10)} ✓` }); }

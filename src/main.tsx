@@ -28,7 +28,9 @@ export const api = async (path: string, opts: any = {}) => {
     // v151: the server ended this session for 8h inactivity — land on the
     // sign-in screen with an explanation instead of failing silently.
     if (j.error?.code === "idle_timeout" && !path.startsWith("/api/auth/")) { try { sessionStorage.setItem("wp_idle_out", "1"); } catch {} location.reload(); }
-    throw new Error(j.error?.code || j.error?.message || `HTTP ${r.status}`);
+    const err: any = new Error(j.error?.code || j.error?.message || `HTTP ${r.status}`);
+    err.code = j.error?.code; err.serverMessage = j.error?.message; err.candidates = j.error?.candidates; err.openWorkOrders = j.error?.open_work_orders;
+    throw err;
   }
   const method = (opts.method || "GET").toUpperCase();
   if (method !== "GET" && !path.startsWith("/api/home/layout") && !path.startsWith("/api/auth/")) publishTopics(path);
@@ -2188,19 +2190,148 @@ function WeeklyReportCard() {
   </div>);
 }
 
+// v179: invoices & payments rebuilt — one section, one record-payment panel,
+// payment history with void, aging, allocation preview.
+const INV_PILL: Record<string, [string, string, string]> = {
+  draft: ["Draft", "#F1F5F9", "#475569"], sent: ["Sent", "#E0EAFF", "#1D4ED8"],
+  partially_paid: ["Partially paid", "#FEF3C7", "#92400E"], overdue: ["Overdue", "#FEE2E2", "#991B1B"],
+  paid: ["Paid", "#DCFCE7", "#166534"], void: ["Void", "#F1F5F9", "#94A3B8"],
+};
+function RecordPaymentPanel({ invoice, projectInvoices, jobId, onDone, close }: any) {
+  const open = (projectInvoices || (invoice ? [invoice] : [])).filter((i: any) => i.balance > 0 && !["void", "paid", "draft"].includes(i.status));
+  const totalOpen = open.reduce((s: number, i: any) => s + i.balance, 0);
+  const [amount, setAmount] = useState(String(invoice ? invoice.balance : totalOpen || ""));
+  const [method, setMethod] = useState("check");
+  const [reference, setReference] = useState("");
+  const [received, setReceived] = useState(new Date().toISOString().slice(0, 10));
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  const amt = Number(amount) || 0;
+  const preview = (() => {
+    if (invoice) return amt > invoice.balance + 0.001 ? null : [{ number: invoice.number, applied: amt, left: Math.round((invoice.balance - amt) * 100) / 100 }];
+    let left = amt; const out: any[] = [];
+    for (const i of [...open].sort((a: any, b: any) => String(a.issued_at || a.created_at).localeCompare(String(b.issued_at || b.created_at)))) {
+      if (left <= 0.001) break;
+      const a = Math.min(left, i.balance); out.push({ number: i.number, applied: Math.round(a * 100) / 100, left: Math.round((i.balance - a) * 100) / 100 }); left = Math.round((left - a) * 100) / 100;
+    }
+    return out;
+  })();
+  const unallocated = Math.round((amt - (preview || []).reduce((s: number, p: any) => s + p.applied, 0)) * 100) / 100;
+  const submit = async () => {
+    setErr("");
+    try {
+      const body = { amount: amt, method, reference, received_at: received, note };
+      if (invoice) { await api(`/api/invoices/${invoice.id}/payments`, { method: "POST", body }); toast(`Payment of ${money(amt)} recorded on ${invoice.number} ✓`); }
+      else { const r: any = await api(`/api/jobs/${jobId}/payments`, { method: "POST", body }); toast(`Payment recorded — applied to ${r.applied.map((a: any) => a.number).join(", ") || "no open invoice"}${r.unallocated > 0 ? ` · ${money(r.unallocated)} unallocated` : ""} ✓`); }
+      close && close(); onDone && onDone();
+    } catch (e: any) { setErr(e.serverMessage || e.message || "Could not record that payment."); }
+  };
+  return (<div style={{ background: "var(--ds-hover)", border: "1px solid var(--ds-line)", borderRadius: 12, padding: "12px 14px", marginTop: 10 }}>
+    <b style={{ fontSize: 14 }}>Record a payment{invoice ? ` — ${invoice.number}` : " on this project"}</b>
+    <div className="rowflex" style={{ gap: 8, marginTop: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+      <label style={{ fontSize: 12, fontWeight: 600 }}>Amount $<input type="number" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} style={{ width: 130, display: "block", marginTop: 3 }} /></label>
+      <span className="rowflex" style={{ gap: 6, paddingBottom: 2 }}>
+        <button className="btn ghost sm" onClick={() => setAmount(String(invoice ? invoice.balance : totalOpen))}>Full balance</button>
+        <button className="btn ghost sm" onClick={() => setAmount(String(Math.round((invoice ? invoice.balance : totalOpen) * 50) / 100))}>Half</button>
+      </span>
+      <label style={{ fontSize: 12, fontWeight: 600 }}>Method<select value={method} onChange={e => setMethod(e.target.value)} style={{ width: 150, display: "block", marginTop: 3 }}>
+        <option value="check">Check</option><option value="ach">ACH / transfer</option><option value="card">Card</option><option value="cash">Cash</option><option value="money_order">Money order</option><option value="other">Other</option></select></label>
+      <label style={{ fontSize: 12, fontWeight: 600 }}>{method === "check" ? "Check #" : method === "money_order" ? "MO #" : "Reference"}<input value={reference} onChange={e => setReference(e.target.value)} placeholder="Optional" style={{ width: 140, display: "block", marginTop: 3 }} /></label>
+      <label style={{ fontSize: 12, fontWeight: 600 }}>Date received<input type="date" value={received} onChange={e => setReceived(e.target.value)} style={{ width: 155, display: "block", marginTop: 3 }} /></label>
+      <label style={{ fontSize: 12, fontWeight: 600, flex: 1, minWidth: 160 }}>Note<input value={note} onChange={e => setNote(e.target.value)} placeholder="Optional" style={{ width: "100%", display: "block", marginTop: 3 }} /></label>
+    </div>
+    {amt > 0 && (preview
+      ? <div style={{ fontSize: 13, marginTop: 10 }}>{preview.map((p: any) => <div key={p.number}>Applies <b>{money(p.applied)}</b> to <b>{p.number}</b>{p.left <= 0.001 ? " — paid in full" : ` — ${money(p.left)} balance left`}</div>)}{unallocated > 0.001 && <div style={{ color: "#B45309", fontWeight: 600 }}>{money(unallocated)} stays unallocated — no open invoice covers it.</div>}</div>
+      : <div style={{ fontSize: 13, marginTop: 10, color: "#B91C1C", fontWeight: 600 }}>That exceeds the {money(invoice.balance)} balance on {invoice.number}.</div>)}
+    {err && <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 8 }}>{err}</div>}
+    <div className="rowflex" style={{ gap: 8, marginTop: 12 }}>
+      <button className="btn" disabled={!(amt > 0) || !preview} onClick={submit}>Record {amt > 0 ? money(amt) : "payment"}</button>
+      {close && <button className="btn ghost" onClick={close}>Cancel</button>}
+    </div>
+  </div>);
+}
+function InvoiceRow({ inv, onChanged }: any) {
+  const [open, setOpen] = useState(false);
+  const [history, setHistory] = useState<any[] | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [msg, setMsg] = useState("");
+  const pill = INV_PILL[inv.display_status || inv.status] || INV_PILL.sent;
+  const loadHistory = () => { api(`/api/invoices/${inv.id}/payments`).then(setHistory).catch(() => setHistory([])); };
+  const toggle = () => { const next = !open; setOpen(next); if (next && history === null) loadHistory(); };
+  const voidPayment = async (p: any) => {
+    const reason = window.prompt(`Void this ${money(p.allocated)} payment? It stays in the history, struck through. Reason:`);
+    if (!reason) return;
+    try { await api(`/api/payments/${p.id}/void`, { method: "POST", body: { reason } }); toast("Payment voided — balance restored ✓"); loadHistory(); onChanged && onChanged(); }
+    catch (e: any) { setMsg(e.serverMessage || e.message); }
+  };
+  return (<div style={{ borderTop: "1px solid var(--ds-line)" }}>
+    <div className="rowflex" style={{ padding: "10px 2px", gap: 10, flexWrap: "wrap", cursor: "pointer", alignItems: "center" }} onClick={toggle}>
+      <span style={{ fontSize: 12, color: "#5B6B62" }}>{open ? "▾" : "▸"}</span>
+      <b style={{ fontSize: 13.5, minWidth: 92 }}>{inv.number}</b>
+      <span style={{ flex: 1, minWidth: 160, fontSize: 13 }}>{inv.customer || inv.service_requested || "—"}{inv.customer && inv.service_requested ? <span className="muted"> · {inv.service_requested}</span> : null}</span>
+      <span className="muted" style={{ fontSize: 12.5 }}>{inv.due_at ? (inv.days_overdue > 0 ? <b style={{ color: "#B91C1C" }}>{inv.days_overdue}d overdue</b> : "due " + String(inv.due_at).slice(0, 10)) : ""}</span>
+      <span style={{ fontSize: 13, minWidth: 150, textAlign: "right" }}>{money(inv.total)}{inv.paid_amount > 0 && inv.balance > 0 ? <span className="muted"> · {money(inv.paid_amount)} paid</span> : null}</span>
+      <b style={{ fontSize: 13.5, minWidth: 96, textAlign: "right", color: inv.balance > 0 ? "inherit" : "#166534" }}>{inv.balance > 0 ? money(inv.balance) + " due" : "—"}</b>
+      <span style={{ background: pill[1], color: pill[2], fontSize: 11, fontWeight: 800, padding: "3px 9px", borderRadius: 999, minWidth: 86, textAlign: "center" }}>{pill[0]}</span>
+    </div>
+    {open && <div style={{ padding: "2px 2px 14px 26px" }}>
+      {(inv.lines || []).length > 0 && <div style={{ fontSize: 13, marginBottom: 8 }}>{inv.lines.map((l: any, i: number) => <div key={i} className="rowflex" style={{ justifyContent: "space-between", maxWidth: 560, padding: "2px 0" }}><span>{l.description || l.name || "Line"}{l.qty > 1 ? ` × ${l.qty}` : ""}</span><span>{money(l.amount ?? (l.qty || 1) * (l.price || 0))}</span></div>)}</div>}
+      <div className="muted" style={{ fontSize: 12.5 }}>Issued {String(inv.issued_at || inv.created_at || "").slice(0, 10)}{inv.plan_label ? ` · ${inv.plan_label}` : ""}{(inv.tax_amount || 0) > 0 ? ` · incl. ${money(inv.tax_amount)} ${inv.tax_name || "tax"}` : ""}{inv.deposit_credit > 0 ? ` · deposit applied ${money(inv.deposit_credit)}` : ""}</div>
+      <b style={{ fontSize: 13, display: "block", marginTop: 12 }}>Payment history</b>
+      {history === null ? <div className="muted" style={{ fontSize: 13 }}>Loading…</div>
+        : history.length === 0 ? <div className="muted" style={{ fontSize: 13 }}>No payments recorded yet.</div>
+        : history.map((p: any) => (<div key={p.id} className="rowflex" style={{ gap: 10, fontSize: 13, padding: "5px 0", flexWrap: "wrap", opacity: p.voided_at ? 0.55 : 1 }}>
+            <span style={{ minWidth: 92 }}>{String(p.paid_at || p.created_at || "").slice(0, 10)}</span>
+            <b style={{ minWidth: 96, textDecoration: p.voided_at ? "line-through" : "none" }}>{money(p.allocated)}</b>
+            <span style={{ textTransform: "capitalize" }}>{String(p.method || "other").replaceAll("_", " ")}{p.reference ? ` · #${p.reference}` : ""}</span>
+            {p.splits_across && <span className="muted">part of a {money(p.amount)} payment</span>}
+            {p.recorded_by && <span className="muted">by {p.recorded_by}</span>}
+            {p.note && <span className="muted">{p.note}</span>}
+            {p.voided_at ? <span style={{ color: "#991B1B", fontWeight: 700 }}>Voided{p.void_reason ? ` — ${p.void_reason}` : ""}</span>
+              : <button className="btn ghost sm" onClick={() => voidPayment(p)}>Void</button>}
+          </div>))}
+      {msg && <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 6 }}>{msg}</div>}
+      <div className="rowflex" style={{ gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+        {inv.balance > 0 && !["void", "draft"].includes(inv.status) && !paying && <button className="btn small" onClick={() => setPaying(true)}>Record payment</button>}
+        {inv.link && <a className="btn ghost small" href={inv.link} target="_blank" rel="noreferrer">View invoice</a>}
+        <InvoiceActions inv={inv} onDone={onChanged} />
+      </div>
+      {paying && <RecordPaymentPanel invoice={inv} close={() => setPaying(false)} onDone={() => { loadHistory(); onChanged && onChanged(); }} />}
+    </div>}
+  </div>);
+}
 function InvoicesCard() {
-  const [invs, setInvs] = useState<any[]>([]); const [msg, setMsg] = useState("");
-  const load = () => { api("/api/invoices").then(setInvs).catch(() => {}); };
+  const [invs, setInvs] = useState<any[]>([]);
+  const [summary, setSummary] = useState<any>(null);
+  const [filter, setFilter] = useState("open");
+  const [q, setQ] = useState("");
+  const [msg, setMsg] = useState("");
+  const load = () => { api("/api/invoices").then(setInvs).catch(() => {}); api("/api/invoices/summary").then(setSummary).catch(() => {}); };
   useEffect(load, []);
-  const open = invs.filter(i => ["sent", "partially_paid"].includes(i.status));
-  return (<div className="card" style={{ marginBottom: 14 }}><h3 style={{ marginTop: 0 }}>Invoices & receivables</h3>
-    <p className="sub" style={{ marginTop: 0 }}>{money(open.reduce((a, i) => a + (i.balance || 0), 0))} outstanding across {open.length} open invoice{open.length === 1 ? "" : "s"}{open.some(i => i.overdue) ? ` · ${money(open.filter(i => i.overdue).reduce((a, i) => a + i.balance, 0))} overdue` : ""}. Every number on Home drills into its records — click a figure there, or work the invoices here.</p>
-    {invs.slice(0, 12).map(i => <div key={i.id} className="rowflex" style={{ padding: "5px 0", borderTop: "1px solid #eef2f7", flexWrap: "wrap" }}><span style={{ flex: 1 }}><b>{i.number}</b> · {i.service_requested || "Job"} · {money(i.total)} · {i.status}{i.overdue ? " · overdue" : ""}{i.job_id ? <> · <a href="#" onClick={e => { e.preventDefault(); (window as any).wpOpenJob?.(i.job_id); }}>open job →</a></> : ""}{i.deposit_credit > 0 ? <span> · deposit applied {money(i.deposit_credit)}{i.deposits_taken_total ? ` of ${money(i.deposits_taken_total)} collected` : ""} · remaining {money(i.balance)}</span> : ""}</span><InvoiceActions inv={i} onDone={load} />
-      {i.balance > 0 && i.status !== "void" && <span className="rowflex"><input id={"pay-" + i.id} type="number" placeholder="Amount" style={{ width: 100 }} /><button className="btn ghost small" onClick={async () => { const v = Number((document.getElementById("pay-" + i.id) as HTMLInputElement).value); if (!(v > 0)) return; try { await api(`/api/invoices/${i.id}/payments`, { method: "POST", body: { amount: v } }); toast(`Payment of ${money(v)} recorded ✓`); load(); } catch (e: any) { setMsg(e.message); } }}>Record payment</button></span>}
-    </div>)}
-    {invs.length === 0 && <p className="muted">No invoices yet — create one from a job that's ready to bill.</p>}
+  const shown = invs.filter(i => {
+    if (filter === "open" && !["sent", "partially_paid", "overdue"].includes(i.display_status || i.status)) return false;
+    if (filter === "overdue" && (i.display_status || i.status) !== "overdue") return false;
+    if (filter === "paid" && i.status !== "paid") return false;
+    if (filter === "draft" && i.status !== "draft") return false;
+    if (q && !(`${i.number} ${i.customer || ""} ${i.service_requested || ""}`.toLowerCase().includes(q.toLowerCase()))) return false;
+    return true;
+  });
+  const stat = (label: string, value: string, sub: string, color?: string) => (<div style={{ flex: 1, minWidth: 150 }}><div className="muted" style={{ fontSize: 11.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" }}>{label}</div><b style={{ fontSize: 21, color: color || "inherit" }}>{value}</b><div className="muted" style={{ fontSize: 12 }}>{sub}</div></div>);
+  return (<div className="card" style={{ marginBottom: 14 }}>
+    <h3 style={{ marginTop: 0 }}>Invoices & receivables</h3>
+    {summary && <div className="rowflex" style={{ gap: 18, flexWrap: "wrap", padding: "4px 0 12px" }}>
+      {stat("Outstanding", money(summary.outstanding), `${summary.open_count} open invoice${summary.open_count === 1 ? "" : "s"}`)}
+      {stat("Overdue", money(summary.overdue), `${summary.overdue_count} past due`, summary.overdue > 0 ? "#B91C1C" : undefined)}
+      {stat("Collected · 30 days", money(summary.collected_30d), "payments received")}
+      {stat("Drafts", String(summary.drafts), summary.drafts ? money(summary.drafts_total) + " not sent" : "none waiting")}
+    </div>}
+    <div className="rowflex" style={{ gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+      <span className="segPills">{[["open", "Open"], ["overdue", "Overdue"], ["paid", "Paid"], ["draft", "Drafts"], ["all", "All"]].map(([k, lbl]) => <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{lbl}</button>)}</span>
+      <input placeholder="Search number or customer…" value={q} onChange={e => setQ(e.target.value)} style={{ width: 230 }} />
+    </div>
+    {shown.map(i => <InvoiceRow key={i.id} inv={i} onChanged={load} />)}
+    {shown.length === 0 && <p className="muted" style={{ fontSize: 13 }}>{invs.length === 0 ? "No invoices yet — create one from a project that's ready to bill." : "Nothing matches this filter."}</p>}
     {msg && <div className="err">{msg}</div>}
-    <button className="btn ghost small" style={{ marginTop: 8 }} onClick={async () => { const r = await api("/api/invoices/backfill", { method: "POST", body: {} }); setMsg(`Backfill created ${r.made} invoice records from previously flagged jobs.`); load(); }}>Backfill invoices for already-flagged jobs</button>
   </div>);
 }
 
@@ -4494,8 +4625,32 @@ function ProjectsPage({ openJob }: any) {
   </div>;
 }
 
+// v178: starting a project = starting its work order(s). Today's first.
+function StartProjectModal({ jobId, candidates, close, onStarted }: any) {
+  const [sel, setSel] = useState<Record<string, boolean>>(() => { const s: Record<string, boolean> = {}; (candidates || []).forEach((c: any) => { if (c.scheduled_today && !c.blocker) s[c.id] = true; }); return s; });
+  const [err, setErr] = useState("");
+  const chosen = Object.keys(sel).filter(k => sel[k]);
+  const start = async () => {
+    try { const r: any = await api(`/api/jobs/${jobId}/start`, { method: "POST", body: { work_order_ids: chosen } }); toast(`Project started — ${r.started.map((s: any) => s.display_no || s.title).join(", ")} in progress ✓`); close(); onStarted && onStarted(); }
+    catch (e: any) { setErr(e.message || "Could not start."); }
+  };
+  return (<div className="modalWrap" onClick={close}><div className="modal" style={{ maxWidth: 560 }} onClick={e => e.stopPropagation()}>
+    <b style={{ fontSize: 16 }}>Start project — which work order starts now?</b>
+    <p className="muted" style={{ fontSize: 13, margin: "4px 0 10px" }}>A project starts by starting its work. Today's work orders are first.</p>
+    {(candidates || []).map((c: any) => (<label key={c.id} className="rowflex" style={{ gap: 10, padding: "9px 10px", border: "1px solid var(--ds-line)", borderRadius: 10, marginBottom: 8, cursor: c.blocker ? "not-allowed" : "pointer", opacity: c.blocker ? 0.55 : 1, alignItems: "flex-start" }}>
+      <input type="checkbox" style={{ width: 17, height: 17, marginTop: 2 }} disabled={!!c.blocker} checked={!!sel[c.id]} onChange={e => setSel({ ...sel, [c.id]: e.target.checked })} />
+      <span style={{ flex: 1, minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{c.display_no ? c.display_no + " · " : ""}{c.title}</b>
+        <span className="muted" style={{ display: "block", fontSize: 12.5 }}>{c.scheduled_today ? "Today" : c.scheduled_start ? String(c.scheduled_start).slice(0, 10) : "Not scheduled"}{c.scheduled_start ? " · " + String(c.scheduled_start).slice(11, 16) : ""}{c.location ? " · " + c.location : ""}</span>
+        {c.blocker && <span style={{ display: "block", fontSize: 12.5, color: "#B45309", fontWeight: 600 }}>Blocked by {c.blocker.display_no} ({c.blocker.title}) — complete it first.</span>}
+      </span>
+      {c.scheduled_today && <span className="chip">Today</span>}
+    </label>))}
+    {err && <p style={{ color: "#B91C1C", fontSize: 13 }}>{err}</p>}
+    <div className="rowflex" style={{ gap: 8, marginTop: 10 }}><button className="btn" disabled={!chosen.length} onClick={start}>▶ Start {chosen.length > 1 ? chosen.length + " work orders" : "work order"}</button><button className="btn ghost" onClick={close}>Cancel</button></div>
+  </div></div>);
+}
 function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) {
-  const [d, setD] = useState<any>(null); const [tab, setTab] = useState("overview"); const [msg, setMsg] = useState(""); const [timeSheet, setTimeSheet] = useState(false); const [packetOpen, setPacketOpen] = useState(false); const tabsRef = useRef<any>(null);
+  const [d, setD] = useState<any>(null); const [tab, setTab] = useState("overview"); const [msg, setMsg] = useState(""); const [timeSheet, setTimeSheet] = useState(false); const [packetOpen, setPacketOpen] = useState(false); const tabsRef = useRef<any>(null); const [startPick, setStartPick] = useState<any>(null);
   const goTab = (t: string) => { setTab(t); setTimeout(() => { try { tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }, 60); };
   const [co, setCo] = useState<any>({ delta_scope: "", delta_total: "" }); const [sched, setSched] = useState<any>({ worker_name: "", work_date: new Date().toISOString().slice(0, 10), note: "" }); const [schedPick, setSchedPick] = useState<any>(null); const [visitPick, setVisitPick] = useState<any>(null); const [gateOff, setGateOff] = useState(false); const kbRef = useRef<any>(null);
   useEffect(() => { const h = (e: KeyboardEvent) => { const t = e.target as HTMLElement; if (t && t.closest("input,textarea,select,[contenteditable]")) return; kbRef.current && kbRef.current(e.key); }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
@@ -4506,7 +4661,13 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) 
   if (!d) return <div className="modalWrap"><div className="modal cxJob">Loading job… {msg}</div></div>;
   const j = d.job;
   const visitGateOn = !!(j as any).requires_site_visit && !gateOff && !(d.site_visits || []).some((v: any) => ["scheduled", "completed"].includes(v.status));
-  const stageTo = async (st: string) => { if (st === "CLOSED" && !(me as any)?.permissions?.can_close_projects) { setMsg("Closing is restricted — only an admin, the operations director, or a user granted Close projects access in Settings → Access can close a project."); return; } if (st === "SCHEDULED" && visitGateOn) { const tmr = new Date(Date.now() + 86400000); setVisitPick({ date: tmr.toISOString().slice(0, 10), time: "09:00", assigned_to: "", notes: "" }); toast("This job needs a site visit first — book it below (or schedule the job anyway)."); return; } if (st === "SCHEDULED" && !j.scheduled_start) { const tmr = new Date(Date.now() + 86400000); setSchedPick({ date: tmr.toISOString().slice(0, 10), time: "09:00" }); return; } await api(`/api/jobs/${id}/stage`, { method: "POST", body: { to: st } }); toast(`Job moved to ${st.replaceAll("_", " ")} ✓`); load(); refresh && refresh(); };
+  const startProject = async () => {
+    try { const r: any = await api(`/api/jobs/${id}/start`, { method: "POST", body: {} }); toast(r.already_started ? "Work already in progress ✓" : `Project started — ${r.started.map((s: any) => s.display_no || s.title).join(", ")} in progress ✓`); load(); refresh && refresh(); }
+    catch (e: any) { if (e.code === "pick_work_order" || e.candidates) setStartPick(e.candidates || []); else setMsg(e.serverMessage || e.message || "Could not start the project."); }
+  };
+  const stageTo = async (st: string) => { if (st === "CLOSED" && !(me as any)?.permissions?.can_close_projects) { setMsg("Closing is restricted — only an admin, the operations director, or a user granted Close projects access in Settings → Access can close a project."); return; } if (st === "SCHEDULED" && visitGateOn) { const tmr = new Date(Date.now() + 86400000); setVisitPick({ date: tmr.toISOString().slice(0, 10), time: "09:00", assigned_to: "", notes: "" }); toast("This job needs a site visit first — book it below (or schedule the job anyway)."); return; } if (st === "SCHEDULED" && !j.scheduled_start) { const tmr = new Date(Date.now() + 86400000); setSchedPick({ date: tmr.toISOString().slice(0, 10), time: "09:00" }); return; } if (st === "IN_PROGRESS" && j.stage !== "ON_HOLD") { startProject(); return; }
+    try { await api(`/api/jobs/${id}/stage`, { method: "POST", body: { to: st } }); toast(`Job moved to ${st.replaceAll("_", " ")} ✓`); load(); refresh && refresh(); }
+    catch (e: any) { setMsg(e.serverMessage || e.message || "That move is blocked."); } };
   const JPATH = JOB_STAGES.filter(st => st !== "ON_HOLD" && st !== "CANCELLED"); const JEFF = j.stage === "ON_HOLD" ? "IN_PROGRESS" : j.stage; const JCI = JPATH.indexOf(JEFF); const JPREV = JCI > 0 ? JPATH[JCI - 1] : null; const JNEXT = JCI >= 0 && JCI < JPATH.length - 1 ? JPATH[JCI + 1] : null;
   kbRef.current = (key: string) => { if (key === "ArrowRight" && JNEXT) stageTo(JNEXT); else if (key === "ArrowLeft" && JPREV) stageTo(JPREV); else if (["1", "2", "3", "4"].includes(key)) setTab(["overview", "crew", "schedule", "feed"][Number(key) - 1]); };
   const stageToForce = async () => { if (!j.scheduled_start) { const tmr = new Date(Date.now() + 86400000); setSchedPick({ date: tmr.toISOString().slice(0, 10), time: "09:00" }); return; } await api(`/api/jobs/${id}/stage`, { method: "POST", body: { to: "SCHEDULED" } }); toast("Job moved to SCHEDULED ✓"); load(); refresh && refresh(); };
@@ -4528,7 +4689,7 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) 
       let title = "", hint = ""; const acts: any[] = [];
       const A = (label: string, fn: () => void, primary = false) => acts.push(<button key={label} className={primary ? "btn" : "btn ghost small"} onClick={fn}>{label}</button>);
       if (j.stage === "AWAITING_SCHEDULING") { title = "Get this job on the calendar"; hint = visitGateOn ? "A site visit is required first." : ""; if (visitGateOn) A("Book the site visit", openVisit, true); else { A("Pick the work slot", () => stageTo("SCHEDULED"), true); A("Book a visit", openVisit); } A("Assign crew", () => setTab("crew")); }
-      else if (j.stage === "SCHEDULED") { title = "Ready to roll"; hint = j.scheduled_start ? `Slot: ${String(j.scheduled_start).slice(0, 10)} · ${String(j.scheduled_start).slice(11, 16)}. Crew is on the Ops schedule for that day.` : "Slot set — crew synced."; A("▶ Start work", () => stageTo("IN_PROGRESS"), true); A("Reschedule", async () => { const cur = j.scheduled_start ? String(j.scheduled_start) : new Date(Date.now() + 86400000).toISOString(); await api(`/api/jobs/${id}`, { method: "PATCH", body: { scheduled_start: null } }); setSchedPick({ date: cur.slice(0, 10), time: cur.slice(11, 16) || "09:00" }); load(); }); A("Crew & time", () => goTab("crew")); A("Log time", () => setTimeSheet(true)); A(j.packet_sent_at ? "Packet sent — resend" : "Send job packet", () => setPacketOpen(true)); }
+      else if (j.stage === "SCHEDULED") { title = "Ready to roll"; hint = j.scheduled_start ? `Slot: ${String(j.scheduled_start).slice(0, 10)} · ${String(j.scheduled_start).slice(11, 16)}. Crew is on the Ops schedule for that day.` : "Slot set — crew synced."; A("▶ Start project", () => startProject(), true); A("Reschedule", async () => { const cur = j.scheduled_start ? String(j.scheduled_start) : new Date(Date.now() + 86400000).toISOString(); await api(`/api/jobs/${id}`, { method: "PATCH", body: { scheduled_start: null } }); setSchedPick({ date: cur.slice(0, 10), time: cur.slice(11, 16) || "09:00" }); load(); }); A("Crew & time", () => goTab("crew")); A("Log time", () => setTimeSheet(true)); A(j.packet_sent_at ? "Packet sent — resend" : "Send job packet", () => setPacketOpen(true)); }
       else if (j.stage === "IN_PROGRESS") { title = "Work is underway"; hint = ""; A("Mark work completed", () => stageTo("WORK_COMPLETED"), true); A("Log time", () => setTimeSheet(true)); A("Crew", () => goTab("crew")); A("Photos & files", () => goTab("overview")); }
       else if (j.stage === "WORK_COMPLETED") { title = "Work done — paper it"; hint = docsMissing > 0 ? `${docsMissing} document(s) still outstanding. Chase them now while the job is fresh.` : "All paperwork is in. Move to documentation review."; A("Go to paperwork", () => stageTo("DOCUMENTATION_PENDING"), true); A("Log time", () => setTimeSheet(true)); A("Review docs", () => goTab("overview")); A("Final photos", () => goTab("overview")); }
       else if (j.stage === "DOCUMENTATION_PENDING") { title = "Documentation check"; hint = docsMissing > 0 ? `${docsMissing} of ${(j as any).docs_total} documents still missing — receive them in Overview & Paperwork.` : "Paperwork complete. This job is ready to bill."; if (docsMissing > 0) { A("Receive paperwork", () => goTab("overview"), true); A("Ready anyway", () => stageTo("READY_TO_INVOICE")); } else A("Ready to invoice", () => stageTo("READY_TO_INVOICE"), true); A("Log time", () => setTimeSheet(true)); }
@@ -4539,6 +4700,7 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) 
       else if (j.stage === "CANCELLED") { title = "Cancelled"; hint = "This job was cancelled."; }
       return (<div className="deck"><div className="rdyRow">{chips}</div><div className="deckMain"><div style={{ flex: 1, minWidth: 220 }}><b style={{ fontSize: 15 }}>{title}</b><p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{hint}</p></div><div className="rowflex">{acts}</div></div></div>); })()}
     {timeSheet && <JobTimeSheet leadId={j.lead_id} close={() => setTimeSheet(false)} onLogged={load} />}
+    {startPick && <StartProjectModal jobId={id} candidates={startPick} close={() => setStartPick(null)} onStarted={() => { load(); refresh && refresh(); }} />}
     {packetOpen && <PacketModal jobId={id} close={() => setPacketOpen(false)} onSent={load} />}
     {schedPick && <div className="card" style={{ background: "var(--ds-hover)", margin: "6px 0 10px" }}><b>Schedule this job</b><div className="rowflex" style={{ marginTop: 8 }}><input type="date" value={schedPick.date} onChange={e => setSchedPick({ ...schedPick, date: e.target.value })} /><input type="time" value={schedPick.time} onChange={e => setSchedPick({ ...schedPick, time: e.target.value })} /><button className="btn small" onClick={doSchedule}>Schedule it →</button><button className="btn ghost small" onClick={() => setSchedPick(null)}>Cancel</button></div></div>}
     {msg && <div className="ok">{msg}</div>}
@@ -4571,9 +4733,8 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) 
       <JobBilling jobId={id} job={j} invoices={d.invoices} onDone={load} />
       <JobExpenses jobId={id} onDone={load} />
       {d.deposits && d.deposits.taken > 0 && <p className="muted" style={{ margin: "2px 0 8px" }}>Deposits on this project: <b>{money(d.deposits.taken)}</b> collected · {money(d.deposits.applied)} applied to invoices{d.deposits.available > 0 ? <> · <b>{money(d.deposits.available)}</b> still available as credit</> : ""}</p>}
-      {(d.invoices || []).map((inv: any) => <div className="check" key={inv.id}><span style={{ flex: 1 }}><b>{inv.number}</b> · {money(inv.total)} · {inv.status} · balance {money(inv.balance)}{inv.plan_label ? ` · ${inv.plan_label}` : ""}{(inv.tax_amount || 0) > 0 ? ` · incl. ${money(inv.tax_amount)} ${inv.tax_name || "tax"}` : ""}{inv.deposit_credit > 0 ? ` · deposit applied ${money(inv.deposit_credit)}` : ""}{inv.due_at ? ` · due ${new Date(inv.due_at).toLocaleDateString()}` : ""}</span>{inv.balance > 0 && inv.status !== "void" && <><input id={"jpay-" + inv.id} type="number" placeholder="$" style={{ width: 90 }} /><button className="btn ghost small" onClick={async () => { const v = Number((document.getElementById("jpay-" + inv.id) as HTMLInputElement).value); if (!(v > 0)) return; try { await api(`/api/invoices/${inv.id}/payments`, { method: "POST", body: { amount: v } }); toast("Payment recorded ✓"); load(); } catch (e: any) { setMsg(e.message); } }}>Record payment</button></>}
-      <div style={{ width: "100%", marginTop: 4 }}><InvoiceActions inv={inv} onDone={load} /></div></div>)}
-      {(d.invoices || []).some((x: any) => x.balance > 0 && x.status !== "void") && <div className="card" style={{ padding: "10px 14px", marginTop: 8 }}><b>Record a payment on this project</b><p className="muted" style={{ margin: "4px 0 8px", fontSize: 12.5 }}>For checks and money orders: enter the instrument once — it applies to the oldest open invoice first, splitting across invoices when it covers more than one.</p><div className="rowflex"><input id="pp-amt" type="number" placeholder="Amount $" style={{ width: 120 }} /><select id="pp-method" style={{ width: 150 }}><option value="check">Check</option><option value="money_order">Money order</option><option value="cash">Cash</option><option value="ach">ACH / transfer</option><option value="card">Card</option><option value="other">Other</option></select><input id="pp-ref" placeholder="Check / MO number" style={{ width: 170 }} /><button className="btn small" onClick={async () => { const amt = Number((document.getElementById("pp-amt") as HTMLInputElement).value); if (!(amt > 0)) return; const method = (document.getElementById("pp-method") as HTMLSelectElement).value; const reference = (document.getElementById("pp-ref") as HTMLInputElement).value; try { const r: any = await api(`/api/jobs/${id}/payments`, { method: "POST", body: { amount: amt, method, reference } }); toast(`Payment recorded — applied to ${r.applied.map((a: any) => a.number).join(", ") || "no open invoice"}${r.unallocated > 0 ? ` · ${money(r.unallocated)} unallocated` : ""}`); load(); } catch (e: any) { setMsg(e.message); } }}>Record payment</button></div></div>}
+      {(d.invoices || []).map((inv: any) => <InvoiceRow key={inv.id} inv={{ ...inv, display_status: inv.status === "paid" ? "paid" : inv.status === "void" ? "void" : inv.status === "draft" ? "draft" : inv.overdue ? "overdue" : inv.status, days_overdue: inv.overdue && inv.due_at ? Math.max(0, Math.floor((Date.now() - Date.parse(inv.due_at)) / 86400000)) : 0 }} onChanged={load} />)}
+      {(d.invoices || []).some((x: any) => x.balance > 0 && !["void", "draft", "paid"].includes(x.status)) && <RecordPaymentPanel projectInvoices={d.invoices} jobId={id} onDone={load} />}
       {!(d.invoices || []).some((x: any) => ["sent", "partially_paid"].includes(x.status)) && j.stage !== "CANCELLED" && <button className="btn ghost small" onClick={async () => { try { await api(`/api/jobs/${j.id}/invoice`, { method: "POST", body: {} }); toast("Invoice created ✓"); load(); } catch (e: any) { setMsg(e.message); } }}>Create invoice ({money(j.value)})</button>}
       <p className="muted" style={{ margin: "12px 0 2px" }}>Project <b>{j.project_no || "—"}</b> · revision <b>-{String(j.project_iter ?? 0).padStart(2, "0")}</b> — the original contract is -00; every approved change order advances the revision.</p>
       <h4>Change orders</h4>

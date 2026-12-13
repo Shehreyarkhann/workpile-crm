@@ -1084,7 +1084,58 @@ const depositInfoForInvoice = (i: any) => {
   return { deposit_credit: Math.round(credit * 100) / 100, deposits_taken: taken.map((t: any) => ({ amount: t.amount, paid_at: t.paid_at || t.created_at, quote_no: t.quote_no || ("PROP-" + t.number) })), deposits_taken_total: Math.round(taken.reduce((sm: number, t: any) => sm + (t.amount || 0), 0) * 100) / 100 };
 };
 const invView = (i: any) => ({ ...i, subtotal: i.subtotal != null ? i.subtotal : i.total, token: ensureInvoiceToken(i), link: "/invoice/" + ensureInvoiceToken(i), lines: JSON.parse(i.lines || "[]"), balance: Math.round(((i.total || 0) - (i.paid_amount || 0)) * 100) / 100, overdue: i.status !== "paid" && i.status !== "void" && i.due_at && new Date(i.due_at) < new Date(), ...depositInfoForInvoice(i) });
-app.get("/api/invoices", requireAuth, (req: any, res) => { res.json((db.prepare("SELECT i.*, l.service_requested FROM invoices i LEFT JOIN leads l ON l.id=i.lead_id WHERE i.workspace_id=? ORDER BY i.created_at DESC LIMIT 200").all(req.user.workspace_id) as any[]).map(invView)); });
+for (const col of ["note TEXT", "voided_at TEXT", "void_reason TEXT", "recorded_by TEXT"]) { try { db.exec("ALTER TABLE payments ADD COLUMN " + col); } catch { /* exists */ } }
+app.get("/api/invoices", requireAuth, (req: any, res) => {
+  const rows = db.prepare(`SELECT i.*, l.service_requested, c.name customer_name
+    FROM invoices i LEFT JOIN leads l ON l.id=i.lead_id LEFT JOIN contacts c ON c.id=l.contact_id
+    WHERE i.workspace_id=? ORDER BY i.created_at DESC LIMIT 300`).all(req.user.workspace_id) as any[];
+  res.json(rows.map((i: any) => {
+    const v: any = invView(i);
+    v.customer = i.customer_name || "";
+    v.days_overdue = v.overdue && i.due_at ? Math.max(0, Math.floor((Date.now() - Date.parse(i.due_at)) / 86400000)) : 0;
+    v.display_status = i.status === "void" ? "void" : i.status === "paid" ? "paid" : i.status === "draft" ? "draft" : v.overdue ? "overdue" : i.status;
+    return v;
+  }));
+});
+app.get("/api/invoices/summary", requireAuth, (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const open = db.prepare("SELECT total, paid_amount, due_at, status FROM invoices WHERE workspace_id=? AND status NOT IN ('void','paid','draft')").all(ws) as any[];
+  const bal = (i: any) => Math.round(((i.total || 0) - (i.paid_amount || 0)) * 100) / 100;
+  const outstanding = open.reduce((s, i) => s + bal(i), 0);
+  const overdueRows = open.filter(i => i.due_at && Date.parse(i.due_at) < Date.now());
+  const since = new Date(Date.now() - 30 * 86400000).toISOString();
+  const collected = db.prepare("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE workspace_id=? AND status='paid' AND voided_at IS NULL AND kind='invoice_payment' AND paid_at>=?").get(ws, since) as any;
+  const drafts = db.prepare("SELECT COUNT(*) c, COALESCE(SUM(total),0) s FROM invoices WHERE workspace_id=? AND status='draft'").get(ws) as any;
+  res.json({ outstanding: Math.round(outstanding * 100) / 100, open_count: open.length, overdue: Math.round(overdueRows.reduce((s, i) => s + bal(i), 0) * 100) / 100, overdue_count: overdueRows.length, collected_30d: Math.round((collected.s || 0) * 100) / 100, drafts: drafts.c, drafts_total: Math.round((drafts.s || 0) * 100) / 100 });
+});
+app.get("/api/invoices/:id/payments", requireAuth, (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const inv = db.prepare("SELECT id FROM invoices WHERE id=? AND workspace_id=?").get(req.params.id, ws) as any;
+  if (!inv) return res.status(404).json({ error: { code: "not_found" } });
+  const rows = db.prepare(`SELECT p.*, a.amount allocated, u.name recorded_by_name FROM payment_allocations a
+    JOIN payments p ON p.id=a.payment_id LEFT JOIN users u ON u.id=p.recorded_by
+    WHERE a.invoice_id=? AND a.workspace_id=? ORDER BY p.paid_at DESC, p.created_at DESC`).all(inv.id, ws) as any[];
+  res.json(rows.map((p: any) => ({ id: p.id, amount: p.amount, allocated: p.allocated, method: p.method, reference: p.reference, note: p.note, paid_at: p.paid_at, created_at: p.created_at, voided_at: p.voided_at, void_reason: p.void_reason, recorded_by: p.recorded_by_name || null, splits_across: Math.abs((p.amount || 0) - (p.allocated || 0)) > 0.001 })));
+});
+app.post("/api/payments/:id/void", requireAuth, (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const p = db.prepare("SELECT * FROM payments WHERE id=? AND workspace_id=?").get(req.params.id, ws) as any;
+  if (!p) return res.status(404).json({ error: { code: "not_found" } });
+  if (p.voided_at) return res.status(422).json({ error: { code: "already_void" } });
+  const reason = String(req.body?.reason || "").trim();
+  if (!reason) return res.status(422).json({ error: { code: "reason_required", message: "Say why this payment is being voided — it stays in the history." } });
+  const allocs = db.prepare("SELECT * FROM payment_allocations WHERE payment_id=? AND workspace_id=?").all(p.id, ws) as any[];
+  for (const a of allocs) {
+    const inv = db.prepare("SELECT * FROM invoices WHERE id=?").get(a.invoice_id) as any;
+    if (!inv) continue;
+    const paid = Math.max(0, Math.round(((inv.paid_amount || 0) - a.amount) * 100) / 100);
+    const status = inv.status === "void" ? "void" : paid <= 0.001 ? "sent" : "partially_paid";
+    db.prepare("UPDATE invoices SET paid_amount=?, status=? WHERE id=?").run(paid, status, inv.id);
+  }
+  db.prepare("UPDATE payments SET voided_at=?, void_reason=?, status='void' WHERE id=?").run(now(), reason.slice(0, 300), p.id);
+  audit(ws, req.user.id, "payment.void", "payment", p.id, { amount: p.amount, reason: reason.slice(0, 300), allocations: allocs.length });
+  res.json({ ok: true, reversed: allocs.length });
+});
 app.post("/api/jobs/:id/invoice", requireAuth, async (req: any, res) => {
   const ws = req.user.workspace_id; const job = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(req.params.id, ws) as any;
   if (!job) return res.status(404).json({ error: { code: "not_found" } });
@@ -1139,7 +1190,7 @@ app.post("/api/invoices/:id/payments", requireAuth, (req: any, res) => {
   if (amount > balance + 0.001) return res.status(422).json({ error: { code: "overpayment", message: `Payment $${amount} exceeds the invoice balance $${balance}.` } });
   const pid = uid("pay");
   const payMethod = ["card", "check", "money_order", "cash", "ach", "other"].includes(String(req.body?.method || "")) ? String(req.body.method) : "other";
-  db.prepare("INSERT INTO payments (id,workspace_id,proposal_id,invoice_id,job_id,kind,amount,mode,method,reference,status,created_at,paid_at) VALUES (?,?,?,?,?,'invoice_payment',?,?,?,?,'paid',?,?)").run(pid, ws, inv.proposal_id || null, inv.id, inv.job_id || null, amount, req.body?.mode === "live" ? "live" : "test", payMethod, String(req.body?.reference || "").slice(0, 80) || null, now(), now());
+  db.prepare("INSERT INTO payments (id,workspace_id,proposal_id,invoice_id,job_id,kind,amount,mode,method,reference,status,created_at,paid_at,note,recorded_by) VALUES (?,?,?,?,?,'invoice_payment',?,?,?,?,'paid',?,?,?,?)").run(pid, ws, inv.proposal_id || null, inv.id, inv.job_id || null, amount, req.body?.mode === "live" ? "live" : "test", payMethod, String(req.body?.reference || "").slice(0, 80) || null, now(), /^\d{4}-\d{2}-\d{2}/.test(String(req.body?.received_at || "")) ? String(req.body.received_at).slice(0, 10) + "T12:00:00.000Z" : now(), String(req.body?.note || "").slice(0, 300) || null, req.user.id);
   db.prepare("INSERT INTO payment_allocations (id,workspace_id,payment_id,invoice_id,amount,created_at) VALUES (?,?,?,?,?,?)").run(uid("alloc"), ws, pid, inv.id, amount, now());
   const paid = Math.round(((inv.paid_amount || 0) + amount) * 100) / 100;
   const status = paid >= (inv.total || 0) - 0.001 ? "paid" : "partially_paid";
@@ -1170,7 +1221,7 @@ app.post("/api/jobs/:id/payments", requireAuth, (req: any, res) => {
     for (const o of open) { if (left <= 0.001) break; const a = Math.min(left, o.balance); allocs.push({ invoice_id: o.inv.id, amount: Math.round(a * 100) / 100 }); left = Math.round((left - a) * 100) / 100; }
   }
   const pid = uid("pay");
-  db.prepare("INSERT INTO payments (id,workspace_id,proposal_id,invoice_id,job_id,kind,amount,mode,method,reference,status,created_at,paid_at) VALUES (?,?,?,?,?,'invoice_payment',?,?,?,?,'paid',?,?)").run(pid, ws, job.proposal_id || null, allocs.length === 1 ? allocs[0].invoice_id : null, job.id, amount, req.body?.mode === "live" ? "live" : "test", method, reference || null, now(), now());
+  db.prepare("INSERT INTO payments (id,workspace_id,proposal_id,invoice_id,job_id,kind,amount,mode,method,reference,status,created_at,paid_at,note,recorded_by) VALUES (?,?,?,?,?,'invoice_payment',?,?,?,?,'paid',?,?,?,?)").run(pid, ws, job.proposal_id || null, allocs.length === 1 ? allocs[0].invoice_id : null, job.id, amount, req.body?.mode === "live" ? "live" : "test", method, reference || null, now(), /^\d{4}-\d{2}-\d{2}/.test(String(req.body?.received_at || "")) ? String(req.body.received_at).slice(0, 10) + "T12:00:00.000Z" : now(), String(req.body?.note || "").slice(0, 300) || null, req.user.id);
   const touched: any[] = [];
   for (const a of allocs) {
     db.prepare("INSERT INTO payment_allocations (id,workspace_id,payment_id,invoice_id,amount,created_at) VALUES (?,?,?,?,?,?)").run(uid("alloc"), ws, pid, a.invoice_id, a.amount, now());
@@ -1636,8 +1687,9 @@ app.patch("/api/work-orders/:id", requireAuth, modGate("jobs", "edit"), (req: an
       b.est_hours !== undefined ? (b.est_hours === null || b.est_hours === "" ? null : Number(b.est_hours) || 0) : wo.est_hours,
       b.percent_complete !== undefined ? Math.max(0, Math.min(100, Math.round(Number(b.percent_complete) || 0))) : (wo.percent_complete || 0),
       b.depends_on_id !== undefined ? (b.depends_on_id || null) : wo.depends_on_id, wo.id);
+  const projectStage = wo.job_id ? syncProjectStageFromWOs(req.user.workspace_id, wo.job_id, req.user.id) : null;
   if (status === "completed" && wo.status !== "completed") { try { const owners = (db.prepare("SELECT id FROM users WHERE workspace_id=? AND role IN ('OWNER','APPROVER') AND active=1").all(req.user.workspace_id) as any[]).map((o: any) => o.id).filter((id: string) => id !== req.user.id); if (owners.length) notify(req.user.workspace_id, owners, "wo.completed", "Work order completed", `${woDisplayNo(db.prepare("SELECT * FROM jobs WHERE id=?").get(wo.job_id), wo.seq)} — ${wo.title} was completed by ${req.user.name}.`, null, { type: "job", id: wo.job_id }); } catch { /* best-effort */ } }
-  res.json(decorateWO(req.user.workspace_id, db.prepare("SELECT * FROM work_orders WHERE id=?").get(wo.id)));
+  res.json({ ...decorateWO(req.user.workspace_id, db.prepare("SELECT * FROM work_orders WHERE id=?").get(wo.id)), project_stage: projectStage });
 });
 app.post("/api/work-orders/:id/crew", requireAuth, modGate("jobs", "edit"), (req: any, res) => {
   const wo = db.prepare("SELECT * FROM work_orders WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
@@ -2030,11 +2082,68 @@ app.get("/api/jobs/:id", requireAuth, (req: any, res) => {
   const depAppliedTotal = (db.prepare("SELECT COALESCE(SUM(p.amount),0) v FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE p.workspace_id=? AND i.lead_id=? AND p.kind='deposit_credit' AND p.status='applied'").get(req.user.workspace_id, j.lead_id) as any)?.v || 0;
   res.json({ job: jobView(j), close_readiness: closeReadiness(req.user.workspace_id, j), derived_stage: derivedStage(req.user.workspace_id, j), variance: jobVariance(req.user.workspace_id, j), money: (() => { const jm: any = jobMoney(req.user.workspace_id, j); if (!canSeeMargin(req.user)) { jm.margin = undefined; jm.margin_pct = undefined; jm.projected_margin = undefined; jm.projected_margin_pct = undefined; } return jm; })(), labor, schedule, documents, field_reports: reports, change_orders: changeOrders, invoices, deposits: { taken: Math.round(depTakenTotal * 100) / 100, applied: Math.round(depAppliedTotal * 100) / 100, available: depositsAvailable(req.user.workspace_id, j.lead_id) }, site_visits: siteVisits, emails, pending_approval: pendAppr || null, origin: originRow || { lead_id: j.lead_id } });
 });
+// v178: project stage follows its work orders. Starting a WO starts the
+// project; completing the last open WO completes the work; reopening a WO
+// reopens it. Paperwork/billing stages are never touched by automation.
+export function syncProjectStageFromWOs(ws: string, jobId: string, actorId?: string): string | null {
+  const j = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(jobId, ws) as any;
+  if (!j) return null;
+  const wos = db.prepare("SELECT status FROM work_orders WHERE job_id=? AND workspace_id=? AND status!='cancelled'").all(jobId, ws) as any[];
+  if (!wos.length) return j.stage;
+  const anyStarted = wos.some(w => ["in_progress", "on_hold", "completed"].includes(w.status));
+  const allDone = wos.every(w => w.status === "completed");
+  let to: string | null = null;
+  if (allDone && ["IN_PROGRESS", "ON_HOLD"].includes(j.stage)) to = "WORK_COMPLETED";
+  else if (!allDone && j.stage === "WORK_COMPLETED") to = "IN_PROGRESS";
+  else if (anyStarted && ["AWAITING_SCHEDULING", "SCHEDULED"].includes(j.stage)) to = "IN_PROGRESS";
+  if (!to || to === j.stage) return j.stage;
+  db.prepare("UPDATE jobs SET stage=?, stage_changed_at=?, updated_at=? WHERE id=?").run(to, now(), now(), j.id);
+  if (to === "WORK_COMPLETED") { try { onJobCompleted(ws, { ...j, stage: to }); } catch { /* best effort */ } }
+  try { logEvent(ws, j.lead_id, actorId || null, "job_stage", j.stage, to, { job_id: j.id, auto: "work_orders" }); } catch { /* best effort */ }
+  return to;
+}
+export function startableWOs(ws: string, jobId: string): any[] {
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = db.prepare("SELECT * FROM work_orders WHERE job_id=? AND workspace_id=? AND status IN ('planned','scheduled') ORDER BY scheduled_start IS NULL, scheduled_start").all(jobId, ws) as any[];
+  return rows.map(w => ({ ...decorateWO(ws, w), scheduled_today: String(w.scheduled_start || "").slice(0, 10) === today, blocker: dependencyBlock(ws, w) }))
+    .sort((a, b) => Number(b.scheduled_today) - Number(a.scheduled_today));
+}
+app.post("/api/jobs/:id/start", requireAuth, modGate("jobs", "edit"), (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const j = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(req.params.id, ws) as any;
+  if (!j) return res.status(404).json({ error: { code: "not_found" } });
+  const all = db.prepare("SELECT * FROM work_orders WHERE job_id=? AND workspace_id=? AND status!='cancelled'").all(j.id, ws) as any[];
+  if (!all.length) return res.status(422).json({ error: { code: "no_work_orders", message: "This project has no work orders yet — add one first. A project starts by starting its work." } });
+  if (all.some(w => w.status === "in_progress")) { const stage = syncProjectStageFromWOs(ws, j.id, req.user.id); return res.json({ ok: true, started: [], stage, already_started: true }); }
+  const candidates = startableWOs(ws, j.id);
+  if (!candidates.length) return res.status(422).json({ error: { code: "nothing_startable", message: "No planned or scheduled work order can start — check for on-hold or completed work orders." } });
+  const wanted: string[] = Array.isArray(req.body?.work_order_ids) ? req.body.work_order_ids.map(String) : [];
+  const todayOnes = candidates.filter(c => c.scheduled_today && !c.blocker);
+  let pick = wanted.length ? candidates.filter(c => wanted.includes(c.id)) : (candidates.length === 1 ? candidates : todayOnes.length === 1 ? todayOnes : []);
+  if (!pick.length) return res.status(409).json({ error: { code: "pick_work_order", message: "Which work order starts now?", candidates } });
+  const blocked = pick.filter(c => c.blocker);
+  if (blocked.length && !req.body?.force) return res.status(422).json({ error: { code: "blocked_by", message: `${blocked[0].display_no || blocked[0].title} is blocked by ${blocked[0].blocker.display_no} (${blocked[0].blocker.title}).`, candidates } });
+  for (const c of pick) db.prepare("UPDATE work_orders SET status='in_progress', updated_at=? WHERE id=?").run(now(), c.id);
+  const stage = syncProjectStageFromWOs(ws, j.id, req.user.id);
+  audit(ws, req.user.id, "job.start", "job", j.id, { work_orders: pick.map(c => c.id), stage });
+  res.json({ ok: true, started: pick.map(c => ({ id: c.id, title: c.title, display_no: c.display_no })), stage });
+});
 app.post("/api/jobs/:id/stage", requireAuth, (req: any, res) => {
   const j = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
   if (!j) return res.status(404).json({ error: { code: "not_found" } });
   const to = String(req.body.to || "");
   if (!JOB_STAGES.includes(to)) return res.status(422).json({ error: { code: "bad_stage" } });
+  // v178: work stages are earned by work orders, not clicked into existence.
+  if (to === "IN_PROGRESS" && j.stage !== "IN_PROGRESS") {
+    const started = db.prepare("SELECT COUNT(*) c FROM work_orders WHERE job_id=? AND workspace_id=? AND status='in_progress'").get(j.id, req.user.workspace_id) as any;
+    if (!started.c) return res.status(422).json({ error: { code: "wo_not_started", message: "A project cannot start without starting a work order.", candidates: startableWOs(req.user.workspace_id, j.id) } });
+  }
+  if (to === "WORK_COMPLETED" && j.stage !== "WORK_COMPLETED") {
+    const open = db.prepare("SELECT id, title, status FROM work_orders WHERE job_id=? AND workspace_id=? AND status NOT IN ('completed','cancelled')").all(j.id, req.user.workspace_id) as any[];
+    if (open.length && !(req.body?.force === true && ["OWNER", "OPS_ADMIN"].includes(req.user.role) && String(req.body?.reason || "").trim()))
+      return res.status(422).json({ error: { code: "work_orders_open", message: `${open.length} work order(s) are still open: ${open.map(o => o.title).join(", ")}. Complete them, or an admin can force with a reason.`, open_work_orders: open } });
+    if (open.length) audit(req.user.workspace_id, req.user.id, "job.work_completed_force", "job", j.id, { reason: String(req.body.reason).slice(0, 300), open: open.map(o => o.id) });
+  }
   // v136: closing a project is restricted — admins / operations directors by role, anyone else only with the Close projects grant (Settings → Access).
   if (to === "CLOSED" && j.stage !== "CLOSED" && !canCloseProjects(req.user)) return res.status(403).json({ error: { code: "close_forbidden", message: "Only an admin, the operations director, or a user granted Close projects access in Settings can close a project." } });
   // v117 (S2): closing is validated against the facts — or waived by an owner with a reason.
@@ -2907,7 +3016,7 @@ app.post("/api/public/backlog-audit", (req: any, res) => { const rows = Array.is
 app.get("/audit", (_req: any, res) => { res.setHeader("Content-Type", "text/html"); res.send(AUDIT_PAGE); });
 app.get("/api/admin/activation", requireAuth, requirePlatformAdmin, (_req: any, res) => { const wss = db.prepare("SELECT id, name, plan, created_at FROM workspaces ORDER BY created_at").all() as any[]; const M = ["has_leads", "has_proposals", "has_decided_approval", "has_jobs", "has_won", "has_team"]; const rows = wss.map(w => { const c = (sql: string) => (db.prepare(sql).get(w.id) as any)?.c || 0; return { workspace: w.name, plan: w.plan, has_leads: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=?") > 0, has_proposals: c("SELECT COUNT(*) c FROM proposals WHERE workspace_id=?") > 0, has_decided_approval: c("SELECT COUNT(*) c FROM approvals WHERE workspace_id=? AND decision IS NOT NULL") > 0, has_jobs: c("SELECT COUNT(*) c FROM jobs WHERE workspace_id=?") > 0, has_won: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=? AND state='WON'") > 0, has_team: c("SELECT COUNT(*) c FROM users WHERE workspace_id=?") > 1 }; }); const summary: any = {}; for (const m of M) summary[m] = rows.length ? Math.round(1000 * rows.filter(r => (r as any)[m]).length / rows.length) / 10 : 0; res.json({ workspaces: rows, milestone_pct: summary }); });
 app.get("/api/metrics/periods", requireAuth, (req: any, res) => { const ws = req.user.workspace_id; const dow = (new Date().getUTCDay() + 6) % 7; const monday = new Date(Date.now() - dow * 86400000); monday.setUTCHours(0, 0, 0, 0); const thisStart = monday.toISOString(); const lastStart = new Date(monday.getTime() - 7 * 86400000).toISOString(); const win = (a: string, b: string | null) => { const c = (sql: string, ...p: any[]) => (db.prepare(sql).get(...p) as any)?.v || 0; const cond = (col: string) => b ? `${col}>=? AND ${col}<?` : `${col}>=?`; const args = b ? [ws, a, b] : [ws, a]; return { leads_created: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND ${cond("created_at")}`, ...args), proposals_sent: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND ${cond("sent_at")}`, ...args), proposals_live: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='live' AND ${cond("sent_at")}`, ...args), proposals_test_mode: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='test' AND ${cond("sent_at")}`, ...args), won: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND state='WON' AND ${cond("updated_at")}`, ...args), jobs_created: c(`SELECT COUNT(*) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args), signed_value: c(`SELECT COALESCE(SUM(value),0) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args) }; }; res.json({ this_week: win(thisStart, null), last_week: win(lastStart, thisStart), week_start: thisStart, note: "Event counts by timestamp in each window (Mon–Sun UTC). Won is counted when the lead entered WON (updated_at); signed value sums jobs created in the window." }); });
-export const APP_VERSION = "v177";
+export const APP_VERSION = "v179";
 app.get("/api/health/deep", (_req: any, res) => { let dbOk = true; try { db.prepare("SELECT 1").get(); } catch { dbOk = false; } res.json({ ok: dbOk, db: dbOk ? "ok" : "error", version: APP_VERSION, jobs: jobStats(), outbox_pending: outboxPending(), time: now() }); });
 app.get("/api/admin/platform", requireAuth, requirePlatformAdmin, (_req: any, res) => { res.json({ workspaces: (db.prepare("SELECT COUNT(*) c FROM workspaces").get() as any).c, users: (db.prepare("SELECT COUNT(*) c FROM users").get() as any).c, jobs: jobStats(), outbox_pending: outboxPending(), dead_jobs: db.prepare("SELECT id, kind, attempts, last_error, created_at FROM background_jobs WHERE status='dead' ORDER BY created_at DESC LIMIT 10").all(), dead_deliveries: (db.prepare("SELECT COUNT(*) c FROM outcome_deliveries WHERE last_status IN ('dead','dead_letter','failed') AND superseded_at IS NULL").get() as any).c }); });
 app.post("/api/admin/impersonate", requireAuth, requirePlatformAdmin, (req: any, res) => {
