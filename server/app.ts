@@ -1747,7 +1747,7 @@ app.get("/api/work-orders", requireAuth, modGate("jobs"), (req: any, res) => {
     const pm = wo.pm_id ? (db.prepare("SELECT name FROM users WHERE id=?").get(wo.pm_id) as any)?.name || null : null;
     const day = String(wo.scheduled_start || "").slice(0, 10);
     return { ...wo, display_no: woDisplayNo({ project_no: wo.project_no, project_iter: wo.project_iter }, wo.seq),
-      project_display: wo.project_no ? `${wo.project_no}-${String(wo.project_iter ?? 0).padStart(2, "0")}` : "—",
+      project_display: wo.project_no || "—",
       customer: wo.customer_name || "—", crew, pm_name: pm,
       scheduled_day: day || null, overdue: !!day && day < today && !["completed", "cancelled"].includes(wo.status) };
   });
@@ -2431,7 +2431,7 @@ function createChangeOrderProject(ws: string, master: any, co: any) {
   db.prepare(`INSERT INTO jobs (id,workspace_id,lead_id,proposal_id,stage,value,sector,created_from,special_instructions,stage_changed_at,created_at,updated_at,parent_job_id,project_no,project_iter)
     VALUES (?,?,?,?, 'AWAITING_SCHEDULING', ?, ?, 'change_order', ?, ?, ?, ?, ?, ?, ?)`)
     .run(childId, ws, master.lead_id, propId, Number(co.delta_total) || 0, master.sector || "private",
-      (title + (co.delta_scope && co.delta_scope !== title ? "\n" + co.delta_scope : "")).slice(0, 4000), now(), now(), now(), master.id, master.project_no || null, iter);
+      (title + (co.delta_scope && co.delta_scope !== title ? "\n" + co.delta_scope : "")).slice(0, 4000), now(), now(), now(), master.id, master.project_no ? master.project_no.replace(/-\d{2}$/, "") + "-" + String(iter).padStart(2, "0") : null, iter);
   db.prepare("UPDATE change_orders SET child_job_id=?, project_iter=? WHERE id=?").run(childId, iter, co.id);
   return db.prepare("SELECT * FROM jobs WHERE id=?").get(childId) as any;
 }
@@ -2441,6 +2441,10 @@ let coBackfillDone = false;
 function backfillChangeOrderProjects() {
   if (coBackfillDone) return; coBackfillDone = true;
   try {
+  for (const ch of db.prepare("SELECT id, project_no, project_iter FROM jobs WHERE parent_job_id IS NOT NULL AND project_no IS NOT NULL").all() as any[]) {
+    const want = ch.project_no.replace(/-\d{2}$/, "") + "-" + String(ch.project_iter ?? 0).padStart(2, "0");
+    if (want !== ch.project_no) db.prepare("UPDATE jobs SET project_no=? WHERE id=?").run(want, ch.id);
+  }
   const legacy = db.prepare("SELECT * FROM change_orders WHERE status='approved' AND job_id IS NOT NULL AND (child_job_id IS NULL OR child_job_id='')").all() as any[];
   for (const co of legacy) {
     const master = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(co.job_id, co.workspace_id) as any;

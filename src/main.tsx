@@ -5016,16 +5016,16 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead, openJob
       <JobFiles jobId={id} />
       <ProjectFiles jobId={id} />
       <ProjectInvoices id={id} j={j} d={d} load={load} setMsg={setMsg} />
-      <p className="muted" style={{ margin: "12px 0 2px" }}>Project <b>{j.project_no || "—"}-{String(j.project_iter ?? 0).padStart(2, "0")}</b>{d.parent_job ? <> — change order of the master project</> : <> — the master contract is -00; every approved change order becomes its own sub-project -01, -02…</>}</p>
+      <p className="muted" style={{ margin: "12px 0 2px" }}>Project <b>{j.project_no || "—"}</b>{d.parent_job ? <> — change order of the master project</> : <> — the master contract is -00; every approved change order becomes its own sub-project -01, -02…</>}</p>
       {d.parent_job && <div className="rowflex" style={{ gap: 10, alignItems: "center", border: "1px solid var(--ds-line)", borderRadius: 12, padding: "10px 14px", margin: "8px 0" }}>
-        <span style={{ fontSize: 13.5 }}>This is a <b>change-order sub-project</b> of <b>{d.parent_job.project_no || "the master"}-{String(d.parent_job.project_iter ?? 0).padStart(2, "0")}</b> — its contract, work orders and invoices are its own; totals roll up to the master.</span>
+        <span style={{ fontSize: 13.5 }}>This is a <b>change-order sub-project</b> of <b>{d.parent_job.project_no || "the master"}</b> — its contract, work orders and invoices are its own; totals roll up to the master.</span>
         {openJob && <button className="btn ghost small" onClick={() => openJob(d.parent_job.id)}>Open master project</button>}
       </div>}
       <h4>Change orders</h4>
       {(d.change_orders || []).length === 0 && <p className="muted" style={{ margin: "4px 0 8px" }}>No change orders yet. Approving one creates its own sub-project with its own proposal, contract, work orders and invoices.</p>}
       {(d.change_orders || []).map((c: any) => <div key={c.id} style={{ border: "1px solid var(--ds-line)", borderRadius: 12, padding: "10px 14px", margin: "8px 0" }}>
         <div className="rowflex" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-          <b style={{ fontSize: 14 }}>{c.child ? `${c.child.project_no || j.project_no || ""}-${String(c.child.project_iter ?? c.project_iter ?? 0).padStart(2, "0")}` : "Change order"}</b>
+          <b style={{ fontSize: 14 }}>{c.child ? `${c.child.project_no || j.project_no || ""}` : "Change order"}</b>
           <span style={{ flex: 1, minWidth: 160, fontSize: 13.5 }}>{c.title || c.delta_scope || "—"}</span>
           <b style={{ fontVariantNumeric: "tabular-nums" }}>{money(c.delta_total)}</b>
           <span className="tinyBadge">{c.status.replaceAll("_", " ")}</span>
