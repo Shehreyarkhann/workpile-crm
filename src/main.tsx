@@ -4763,6 +4763,178 @@ function ProjectInvoices({ id, j, d, load, setMsg }: any) {
     {(d.invoices || []).some((x: any) => x.balance > 0 && !["void", "draft", "paid"].includes(x.status)) && <RecordPaymentPanel projectInvoices={d.invoices} jobId={id} onDone={load} />}
   </div>;
 }
+// v182: work orders hold the calendar. One schedule/assign panel everywhere.
+const WO_PILL: any = {
+  planned: ["Planned", "#EEF2F0", "#41544A"], scheduled: ["Scheduled", "#E0EAFF", "#1849A9"],
+  in_progress: ["In progress", "#FEF0C7", "#B54708"], on_hold: ["On hold", "#F2F4F7", "#475467"],
+  completed: ["Completed", "#D3F8DF", "#067647"], cancelled: ["Cancelled", "#F2F4F7", "#98A2B3"],
+};
+function ScheduleWOPanel({ wo, users, workers, close, onDone }: any) {
+  const [date, setDate] = useState(String(wo.scheduled_start || "").slice(0, 10));
+  const [start, setStart] = useState(String(wo.scheduled_start || "").slice(11, 16) || "09:00");
+  const [end, setEnd] = useState(String(wo.scheduled_end || "").slice(11, 16) || "12:00");
+  const [pm, setPm] = useState(wo.pm_id || "");
+  const [crew, setCrew] = useState<string[]>((wo.crew || []).map((c: any) => c.worker_id ? "w:" + c.worker_id : "u:" + c.user_id));
+  const [msg, setMsg] = useState("");
+  const toggle = (k: string) => setCrew(c => c.includes(k) ? c.filter(x => x !== k) : [...c, k]);
+  const save = async (clear = false) => {
+    try {
+      await api(`/api/work-orders/${wo.id}`, { method: "PATCH", body: {
+        scheduled_start: clear || !date ? null : `${date}T${start || "09:00"}:00`,
+        scheduled_end: clear || !date ? null : `${date}T${end || "12:00"}:00`,
+        pm_id: pm || null,
+      } });
+      await api(`/api/work-orders/${wo.id}/crew`, { method: "PUT", body: { crew: crew.map(k => k.startsWith("w:") ? { worker_id: k.slice(2) } : { user_id: k.slice(2) }) } });
+      toast(clear || !date ? "Schedule cleared ✓" : `${wo.display_no || "Work order"} scheduled — it's on the calendar ✓`);
+      close && close(); onDone && onDone();
+    } catch (e: any) { setMsg(e.serverMessage || e.message); }
+  };
+  const chip = (k: string, name: string) => <button key={k} className="btn ghost sm" style={crew.includes(k) ? { background: "#123B2A", color: "#fff", borderColor: "#123B2A" } : {}} onClick={() => toggle(k)}>{name}</button>;
+  return <div style={{ border: "1px solid var(--ds-line)", borderRadius: 12, padding: 14, marginTop: 10, background: "var(--ds-surface, #fff)" }}>
+    <b style={{ fontSize: 13.5 }}>Schedule & assign — {wo.display_no} · {wo.title}</b>
+    <div className="rowflex" style={{ gap: 10, marginTop: 10, flexWrap: "wrap", alignItems: "end" }}>
+      <label className="f">Date<input type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
+      <label className="f">Start<input type="time" value={start} onChange={e => setStart(e.target.value)} /></label>
+      <label className="f">End<input type="time" value={end} onChange={e => setEnd(e.target.value)} /></label>
+      <label className="f">PM / lead<select value={pm} onChange={e => setPm(e.target.value)}>
+        <option value="">Unassigned</option>
+        {(users || []).map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}
+      </select></label>
+    </div>
+    <div style={{ marginTop: 10 }}>
+      <div className="muted" style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>CREW</div>
+      <div className="rowflex" style={{ gap: 6, flexWrap: "wrap" }}>
+        {(workers || []).filter((w: any) => w.active !== 0).map((w: any) => chip("w:" + w.id, w.name))}
+        {(users || []).map((u: any) => chip("u:" + u.id, u.name))}
+        {(workers || []).length === 0 && (users || []).length === 0 && <span className="muted" style={{ fontSize: 12.5 }}>No people yet — add crew in Settings.</span>}
+      </div>
+    </div>
+    {msg && <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 8 }}>{msg}</div>}
+    <div className="rowflex" style={{ gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+      <button className="btn small" onClick={() => save(false)}>Save schedule</button>
+      {wo.scheduled_start && <button className="btn ghost small" onClick={() => save(true)}>Clear date</button>}
+      <button className="btn ghost small" onClick={() => close && close()}>Cancel</button>
+      <span className="muted" style={{ fontSize: 12.5 }}>Scheduled work orders appear on the Schedule calendar.</span>
+    </div>
+  </div>;
+}
+function WorkOrdersPage({ openJob }: any) {
+  const [data, setData] = useState<any>(null);
+  const [users, setUsers] = useState<any[]>([]);
+  const [workers, setWorkers] = useState<any[]>([]);
+  const [filter, setFilter] = useState("open");
+  const [q, setQ] = useState("");
+  const [scheduling, setScheduling] = useState<string>("");
+  const [msg, setMsg] = useState("");
+  const load = () => { api("/api/work-orders").then(setData).catch((e: any) => setMsg(e.message)); };
+  useEffect(() => { load(); api("/api/users").then((r: any) => setUsers(Array.isArray(r) ? r : [])).catch(() => {}); api("/api/workers").then((r: any) => setWorkers(Array.isArray(r) ? r : [])).catch(() => {}); }, []);
+  const today = new Date().toISOString().slice(0, 10);
+  const items = (data?.items || []).filter((w: any) => {
+    if (filter === "open" && ["completed", "cancelled"].includes(w.status)) return false;
+    if (filter === "today" && w.scheduled_day !== today) return false;
+    if (filter === "upcoming" && !(w.scheduled_day && w.scheduled_day >= today && !["completed", "cancelled"].includes(w.status))) return false;
+    if (filter === "unscheduled" && !(!w.scheduled_start && ["planned", "scheduled"].includes(w.status))) return false;
+    if (filter === "in_progress" && w.status !== "in_progress") return false;
+    if (filter === "completed" && w.status !== "completed") return false;
+    if (q && !(`${w.display_no} ${w.project_display} ${w.title} ${w.customer} ${w.service_requested || ""}`.toLowerCase().includes(q.toLowerCase()))) return false;
+    return true;
+  });
+  const s = data?.summary || {};
+  const stat = (label: string, val: any, color?: string) => <div style={{ minWidth: 0 }}>
+    <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: ".06em", color: "var(--muted)", textTransform: "uppercase" }}>{label}</div>
+    <div style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: "tabular-nums", color: color || "inherit" }}>{val ?? "—"}</div>
+  </div>;
+  const act = async (w: any, status: string) => {
+    try { await api(`/api/work-orders/${w.id}`, { method: "PATCH", body: { status } }); toast(status === "in_progress" ? `${w.display_no} started ✓` : `${w.display_no} completed ✓`); load(); }
+    catch (e: any) { setMsg(e.serverMessage || e.message); }
+  };
+  return <div style={{ maxWidth: 1180, margin: "0 auto", padding: "18px 16px 40px" }}>
+    <h2 style={{ margin: "4px 0 2px" }}>Work Orders</h2>
+    <p className="muted" style={{ margin: "0 0 14px", fontSize: 13.5 }}>Every work order across all projects. Projects hold the contract term — work orders hold the calendar.</p>
+    <div className="card" style={{ padding: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 14 }}>
+        {stat("Open", s.open)}{stat("Scheduled today", s.today)}{stat("Unscheduled", s.unscheduled, s.unscheduled > 0 ? "#B54708" : undefined)}
+        {stat("In progress", s.in_progress)}{stat("Overdue", s.overdue, s.overdue > 0 ? "#B42318" : undefined)}
+      </div>
+      <div className="rowflex" style={{ gap: 6, marginTop: 14, flexWrap: "wrap", alignItems: "center" }}>
+        {[["open", "Open"], ["today", "Today"], ["upcoming", "Upcoming"], ["unscheduled", "Unscheduled"], ["in_progress", "In progress"], ["completed", "Completed"], ["all", "All"]].map(([k, label]) =>
+          <button key={k} className="btn ghost small" style={filter === k ? { background: "#123B2A", color: "#fff", borderColor: "#123B2A" } : {}} onClick={() => setFilter(k)}>{label}</button>)}
+        <input style={{ flex: 1, minWidth: 200, maxWidth: 340 }} placeholder="Search number, title, customer…" value={q} onChange={e => setQ(e.target.value)} />
+      </div>
+      {msg && <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 10 }}>{msg}</div>}
+      <div style={{ marginTop: 8 }}>
+        {data === null ? <p className="muted">Loading…</p> : items.length === 0 ? <p className="muted">No work orders match.</p> : items.map((w: any) => {
+          const pill = WO_PILL[w.status] || WO_PILL.planned;
+          const people = [w.pm_name, ...(w.crew || []).map((c: any) => c.name)].filter(Boolean);
+          return <div key={w.id} style={{ borderTop: "1px solid var(--ds-line)", padding: "10px 2px" }}>
+            <div className="rowflex" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              <b style={{ fontSize: 13, minWidth: 150, fontVariantNumeric: "tabular-nums" }}>{w.display_no}</b>
+              <span style={{ flex: 1, minWidth: 200, fontSize: 13.5 }}>{w.title}<span className="muted"> · {w.customer}{w.service_requested ? ` · ${w.service_requested}` : ""}</span></span>
+              <span style={{ fontSize: 12.5, minWidth: 170, color: w.overdue ? "#B42318" : "inherit", fontWeight: w.overdue ? 700 : 400 }}>
+                {w.scheduled_start ? `${String(w.scheduled_start).slice(0, 10)} ${String(w.scheduled_start).slice(11, 16)}${w.scheduled_end ? "–" + String(w.scheduled_end).slice(11, 16) : ""}${w.overdue ? " · overdue" : ""}` : <span className="muted">Not scheduled</span>}
+              </span>
+              <span className="muted" style={{ fontSize: 12.5, minWidth: 140 }}>{people.length ? people.join(", ") : "Unassigned"}</span>
+              <span style={{ background: pill[1], color: pill[2], fontSize: 11, fontWeight: 800, padding: "3px 9px", borderRadius: 999, minWidth: 86, textAlign: "center" }}>{pill[0]}</span>
+              <span className="rowflex" style={{ gap: 6 }}>
+                {!["completed", "cancelled"].includes(w.status) && <button className="btn ghost sm" onClick={() => setScheduling(scheduling === w.id ? "" : w.id)}>Schedule / Assign</button>}
+                {["planned", "scheduled"].includes(w.status) && <button className="btn ghost sm" onClick={() => act(w, "in_progress")}>Start</button>}
+                {w.status === "in_progress" && <button className="btn ghost sm" onClick={() => act(w, "completed")}>Complete</button>}
+                <button className="btn ghost sm" onClick={() => openJob && openJob(w.job_id)}>Open project</button>
+              </span>
+            </div>
+            {scheduling === w.id && <ScheduleWOPanel wo={w} users={users} workers={workers} close={() => setScheduling("")} onDone={load} />}
+          </div>;
+        })}
+      </div>
+    </div>
+  </div>;
+}
+// v182: project holds contract term dates only; scheduling picks a work order.
+function ProjectSchedule({ id, j, users, load }: any) {
+  const [wos, setWos] = useState<any[]>([]);
+  const [workers, setWorkers] = useState<any[]>([]);
+  const [pick, setPick] = useState<string>("");
+  const [term, setTerm] = useState({ start: String(j.scheduled_start || "").slice(0, 10), end: String(j.scheduled_end || "").slice(0, 10) });
+  const [msg, setMsg] = useState("");
+  const loadWos = () => { api(`/api/jobs/${id}/work-orders`).then((r: any) => setWos(Array.isArray(r) ? r : [])).catch(() => {}); };
+  useEffect(() => { loadWos(); api("/api/workers").then((r: any) => setWorkers(Array.isArray(r) ? r : [])).catch(() => {}); }, [id]);
+  const saveTerm = async () => {
+    try {
+      await api(`/api/jobs/${id}`, { method: "PATCH", body: { scheduled_start: term.start || null, scheduled_end: term.end || null } });
+      toast("Contract term saved ✓"); load && load();
+    } catch (e: any) { setMsg(e.serverMessage || e.message); }
+  };
+  const chosen = wos.find((w: any) => w.id === pick);
+  return <div style={{ marginBottom: 16 }}>
+    <div className="rowflex" style={{ gap: 12, flexWrap: "wrap", alignItems: "end", border: "1px solid var(--ds-line)", borderRadius: 12, padding: "12px 14px" }}>
+      <div style={{ flex: 1, minWidth: 220 }}>
+        <b style={{ fontSize: 13.5 }}>Contract term</b>
+        <div className="muted" style={{ fontSize: 12.5 }}>The agreement window. Term dates don't go on the calendar — work orders do.</div>
+      </div>
+      <label className="f">Term start<input type="date" value={term.start} onChange={e => setTerm({ ...term, start: e.target.value })} /></label>
+      <label className="f">Term end<input type="date" value={term.end} onChange={e => setTerm({ ...term, end: e.target.value })} /></label>
+      <button className="btn ghost small" onClick={saveTerm}>Save term</button>
+    </div>
+    <h4 style={{ margin: "16px 0 6px" }}>Schedule work — pick a work order</h4>
+    {wos.length === 0 && <p className="muted">No work orders yet — add one in the Work Orders tab, then schedule it here.</p>}
+    {wos.map((w: any) => {
+      const pill = WO_PILL[w.status] || WO_PILL.planned;
+      const people = [w.pm_name, ...(w.crew || []).map((c: any) => c.name)].filter(Boolean);
+      return <div key={w.id} style={{ borderTop: "1px solid var(--ds-line)", padding: "9px 2px" }}>
+        <div className="rowflex" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <b style={{ fontSize: 13, minWidth: 150 }}>{w.display_no}</b>
+          <span style={{ flex: 1, minWidth: 180, fontSize: 13.5 }}>{w.title}</span>
+          <span style={{ fontSize: 12.5, minWidth: 170 }}>{w.scheduled_start ? `${String(w.scheduled_start).slice(0, 10)} ${String(w.scheduled_start).slice(11, 16)}${w.scheduled_end ? "–" + String(w.scheduled_end).slice(11, 16) : ""}` : <span className="muted">Not scheduled</span>}</span>
+          <span className="muted" style={{ fontSize: 12.5, minWidth: 130 }}>{people.length ? people.join(", ") : "Unassigned"}</span>
+          <span style={{ background: pill[1], color: pill[2], fontSize: 11, fontWeight: 800, padding: "3px 9px", borderRadius: 999, minWidth: 86, textAlign: "center" }}>{pill[0]}</span>
+          {!["completed", "cancelled"].includes(w.status) && <button className="btn ghost sm" onClick={() => setPick(pick === w.id ? "" : w.id)}>Schedule / Assign</button>}
+        </div>
+        {pick === w.id && chosen && <ScheduleWOPanel wo={chosen} users={users} workers={workers} close={() => setPick("")} onDone={() => { loadWos(); load && load(); }} />}
+      </div>;
+    })}
+    {msg && <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 8 }}>{msg}</div>}
+  </div>;
+}
 function JobDetail({ id, users, me, priceBook, close, refresh, openLead, openJob }: any) {
   const [d, setD] = useState<any>(null); const [tab, setTab] = useState("overview"); const [msg, setMsg] = useState(""); const [timeSheet, setTimeSheet] = useState(false); const [packetOpen, setPacketOpen] = useState(false); const tabsRef = useRef<any>(null); const [startPick, setStartPick] = useState<any>(null);
   const goTab = (t: string) => { setTab(t); setTimeout(() => { try { tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }, 60); };
@@ -4883,6 +5055,7 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead, openJob
     {tab === "feed" && <div><FeedPanel type="job" id={id} /><div style={{ marginTop: 16 }}><NotesPanel type="job" id={id} /></div></div>}
     {tab === "crew" && <CrewTime lead={{ id: j.lead_id, sector: j.sector, est_value: j.value, pm_id: j.pm_id }} users={users} reloadLead={load} />}
     {tab === "schedule" && <div>
+      <ProjectSchedule id={id} j={j} users={users} load={load} />
       <h4 style={{ margin: "2px 0 6px" }}>Site visits</h4>
       {(d.site_visits || []).map((v: any) => <p key={v.id} style={{ margin: "5px 0" }}>{dt(v.scheduled_at)} — <b>{v.assignee_name || "unassigned"}</b> · {v.status}{v.notes ? " · " + v.notes : ""}</p>)}
       {(d.site_visits || []).length === 0 && <p className="muted">No site visits booked — use the Site visit card above.</p>}
@@ -7007,8 +7180,8 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
   const go = (n: Nav) => setNav(n);
   if (!user) return <Landing onAuth={(u: any) => { setUser(u); }} />;
   if (fieldOn && !user.workspace_suspended) return <FieldShell user={user} onExit={(v?: string) => { setFieldOn(false); try { localStorage.setItem("wp_field", "0"); } catch { } if (v) setNav({ view: v }); }} />;
-  const APPS: Record<string, string[]> = { sales: ["queue", "myday", "dashboard", "pulse", "leads", "proposals", "projects", "customers", "campaigns", "planner", "library", "reports", "approvals", "ai", "inbox"], ops: ["queue", "projects", "ops", "integrity", "planner", "leads", "proposals", "inbox", "library", "handoffs", "imports", "demand"], marketing: ["dashboard", "campaigns", "leads", "customers", "proposals", "imports", "demand", "reports", "library"] };
-  const VIEW_MODULE: Record<string, string> = { copilot: "automations", dashboard: "home", home: "home", queue: "queue", myday: "myday", inbox: "inbox", tasks: "tasks", calendar: "schedule", leads: "leads", customers: "customers", people: "customers", proposals: "proposals", approvals: "approvals", jobs: "jobs", projects: "jobs", schedule: "schedule", ops: "ops", integrity: "ops", compliance: "compliance", campaigns: "campaigns", opportunities: "opportunities", demand: "demand", pulse: "pulse", handoffs: "handoffs", library: "library", notes: "library", files: "library", imports: "import", import: "import", reports: "reports", ai: "automations", automations: "automations", settings: "settings" };
+  const APPS: Record<string, string[]> = { sales: ["queue", "myday", "dashboard", "pulse", "leads", "proposals", "projects", "workorders", "customers", "campaigns", "planner", "library", "reports", "approvals", "ai", "inbox"], ops: ["queue", "projects", "workorders", "ops", "integrity", "planner", "leads", "proposals", "inbox", "library", "handoffs", "imports", "demand"], marketing: ["dashboard", "campaigns", "leads", "customers", "proposals", "imports", "demand", "reports", "library"] };
+  const VIEW_MODULE: Record<string, string> = { copilot: "automations", dashboard: "home", home: "home", queue: "queue", myday: "myday", inbox: "inbox", tasks: "tasks", calendar: "schedule", leads: "leads", customers: "customers", people: "customers", proposals: "proposals", approvals: "approvals", jobs: "jobs", projects: "jobs", workorders: "jobs", schedule: "schedule", ops: "ops", integrity: "ops", compliance: "compliance", campaigns: "campaigns", opportunities: "opportunities", demand: "demand", pulse: "pulse", handoffs: "handoffs", library: "library", notes: "library", files: "library", imports: "import", import: "import", reports: "reports", ai: "automations", automations: "automations", settings: "settings" };
   const modLvl = (v: string) => { const mods = user?.permissions?.modules || {}; if (v === "planner") { const t = mods.tasks ?? "edit", s = mods.schedule ?? "edit"; return (t === "none" && s === "none") ? "none" : (t === "edit" || s === "edit") ? "edit" : "view"; } const mod = VIEW_MODULE[v]; if (!mod) return "edit"; return (mods[mod] ?? "edit") as string; };
   const viewOK = modLvl(nav.view) !== "none" || ["settings", "billing", "admin"].includes(nav.view);
   const inApp = (v: string) => (appMode === "all" || (APPS[appMode] || []).includes(v) || ["settings", "billing", "admin"].includes(v)) && modLvl(v) !== "none";
@@ -7023,7 +7196,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
   const NAV_MODEL: any[] = [
     { id: "work", label: "Work", items: [{ v: "dashboard", short: "🏠", label: "Home" }, { v: "queue", short: "🗂", label: "Work Queue" }, { v: "myday", short: "☀", label: "My Day" }, { v: "inbox", short: "💬", label: "Inbox" }, { v: "planner", short: "checksq", label: "Tasks", tab: "tasks" }] },
     { id: "pipe", label: "Pipeline", items: [{ v: "leads", short: "target", label: "Leads" }, { v: "customers", short: "👥", label: "Customers" }, { v: "proposals", short: "📄", label: "Proposals" }, { v: "approvals", short: "🖊", label: "Approvals", cnt: pending || undefined }, { v: "opportunities", short: "💼", label: "Opportunities" }] },
-    { id: "ops", label: "Operations", items: [{ v: "projects", short: "🔧", label: "Projects" }, { v: "planner", short: "🗓", label: "Schedule", tab: "calendar" }, { v: "ops", short: "🖥", label: "Ops Console" }, { v: "integrity", short: "🛡", label: "Integrity Center" }, { v: "compliance", short: "🛡", label: "Compliance" }] },
+    { id: "ops", label: "Operations", items: [{ v: "projects", short: "🔧", label: "Projects" }, { v: "workorders", short: "🔨", label: "Work Orders" }, { v: "planner", short: "🗓", label: "Schedule", tab: "calendar" }, { v: "ops", short: "🖥", label: "Ops Console" }, { v: "integrity", short: "🛡", label: "Integrity Center" }, { v: "compliance", short: "🛡", label: "Compliance" }] },
     { id: "growth", label: "Growth", items: [{ v: "campaigns", short: "📣", label: "Campaigns" }, { v: "demand", short: "🔍", label: "Demand Gap" }, { v: "pulse", short: "📊", label: "Pulse" }, { v: "handoffs", short: "🤝", label: "Handoffs" }, { v: "library", short: "📚", label: "Library" }, { v: "imports", short: "📥", label: "Import CSV" }] },
     { id: "insights", label: "Insights", items: [{ v: "reports", short: "📈", label: "Reports" }] },
     { id: "system", label: "System", items: [{ v: "copilot", short: "✦", label: "Copilot" }, { v: "ai", short: "🤖", label: "Automations" }, { v: "settings", short: "⚙", label: "Settings" }, ...(user.is_platform_admin ? [{ v: "admin", short: "🛡", label: "Platform Admin" }] : [])] },
@@ -7053,7 +7226,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
         <NavB v="leads" short={<Ico n="target" />}>Leads</NavB><NavB v="customers" short={<Ico n="users" />}>Customers</NavB><NavB v="proposals" short={<Ico n="file" />}>Proposals</NavB><NavB v="approvals" short={<Ico n="pen" />} cnt={pending || undefined}>Approvals</NavB><NavB v="opportunities" short={<Ico n="briefcase" />}>Opportunities</NavB>
       </NavGroup>
       <NavGroup id="ops" label="OPERATIONS">
-        <NavB v="projects" short={<Ico n="kanban" />}>Projects</NavB><NavB v="planner" short={<Ico n="calendar" />} onGo={() => { go({ view: "planner" }); (window as any).wpGoTab?.("planner", "calendar"); }}>Schedule</NavB><NavB v="ops" short={<Ico n="monitor" />}>Ops Console</NavB><NavB v="integrity" short={<Ico n="shield" />}>Integrity Center</NavB><NavB v="compliance" short={<Ico n="shield" />}>Compliance</NavB>
+        <NavB v="projects" short={<Ico n="kanban" />}>Projects</NavB><NavB v="workorders" short={<Ico n="checksq" />}>Work Orders</NavB><NavB v="planner" short={<Ico n="calendar" />} onGo={() => { go({ view: "planner" }); (window as any).wpGoTab?.("planner", "calendar"); }}>Schedule</NavB><NavB v="ops" short={<Ico n="monitor" />}>Ops Console</NavB><NavB v="integrity" short={<Ico n="shield" />}>Integrity Center</NavB><NavB v="compliance" short={<Ico n="shield" />}>Compliance</NavB>
       </NavGroup>
       <NavGroup id="growth" label="GROWTH">
         <NavB v="campaigns" short={<Ico n="zap" />}>Campaigns</NavB><NavB v="demand" short={<Ico n="search" />}>Demand Gap</NavB><NavB v="pulse" short={<Ico n="chart" />}>Pulse</NavB><NavB v="handoffs" short={<Ico n="repeat" />}>Handoffs</NavB><NavB v="library" short={<Ico n="book" />}>Library</NavB><NavB v="imports" short={<Ico n="download" />}>Import CSV</NavB>
@@ -7083,6 +7256,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
       {nav.view === "queue" && viewOK && <WorkQueue openLead={openLead} openJob={(id: string) => setJobOpen(id)} go={go} me={user} />}
       {nav.view === "jobs" && viewOK && <ProjectsPage openJob={(id: string) => setJobOpen(id)} />}
       {nav.view === "projects" && viewOK && <ProjectsPage openJob={(id: string) => setJobOpen(id)} />}
+      {nav.view === "workorders" && viewOK && <WorkOrdersPage openJob={(id: string) => setJobOpen(id)} />}
       {nav.view === "customers" && viewOK && <Customers openCustomer={(id: string) => setCustOpen(id)} tabSignal={tabSignal} />}
       {(nav.view === "people") && viewOK && <Customers openCustomer={(id: string) => setCustOpen(id)} tabSignal={{ view: "customers", tab: "people", n: 1 }} />}
       {nav.view === "campaigns" && viewOK && <Campaigns openLead={openLead} />}

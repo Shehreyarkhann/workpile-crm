@@ -1732,6 +1732,33 @@ app.post("/api/jobs/:id/work-orders", requireAuth, modGate("jobs", "edit"), (req
   logEvent(req.user.workspace_id, j.lead_id, req.user.id, "work_order_created", null, null, { job_id: j.id, work_order_id: wo.id, display_no: wo.display_no });
   res.status(201).json(wo);
 });
+// v182: every work order in the workspace, with project numbers.
+app.get("/api/work-orders", requireAuth, modGate("jobs"), (req: any, res) => {
+  const ws = req.user.workspace_id;
+  const rows = db.prepare(`SELECT wo.*, j.project_no, j.project_iter, j.stage project_stage, j.parent_job_id,
+      l.service_requested, c.name customer_name, l.location lead_location
+    FROM work_orders wo JOIN jobs j ON j.id=wo.job_id
+    LEFT JOIN leads l ON l.id=j.lead_id LEFT JOIN contacts c ON c.id=l.contact_id
+    WHERE wo.workspace_id=? ORDER BY wo.scheduled_start IS NULL, wo.scheduled_start, wo.created_at DESC LIMIT 500`).all(ws) as any[];
+  const today = new Date().toISOString().slice(0, 10);
+  const items = rows.map((wo: any) => {
+    const crew = db.prepare(`SELECT c.worker_id, c.user_id, COALESCE(w.name, u.name) name FROM work_order_crew c
+      LEFT JOIN workers w ON w.id=c.worker_id LEFT JOIN users u ON u.id=c.user_id WHERE c.work_order_id=?`).all(wo.id) as any[];
+    const pm = wo.pm_id ? (db.prepare("SELECT name FROM users WHERE id=?").get(wo.pm_id) as any)?.name || null : null;
+    const day = String(wo.scheduled_start || "").slice(0, 10);
+    return { ...wo, display_no: woDisplayNo({ project_no: wo.project_no, project_iter: wo.project_iter }, wo.seq),
+      project_display: wo.project_no ? `${wo.project_no}-${String(wo.project_iter ?? 0).padStart(2, "0")}` : "—",
+      customer: wo.customer_name || "—", crew, pm_name: pm,
+      scheduled_day: day || null, overdue: !!day && day < today && !["completed", "cancelled"].includes(wo.status) };
+  });
+  res.json({ items, summary: {
+    open: items.filter((i: any) => !["completed", "cancelled"].includes(i.status)).length,
+    today: items.filter((i: any) => i.scheduled_day === today && !["completed", "cancelled"].includes(i.status)).length,
+    unscheduled: items.filter((i: any) => !i.scheduled_start && ["planned", "scheduled"].includes(i.status)).length,
+    in_progress: items.filter((i: any) => i.status === "in_progress").length,
+    overdue: items.filter((i: any) => i.overdue).length,
+  } });
+});
 app.get("/api/work-orders/:id", requireAuth, modGate("jobs"), (req: any, res) => {
   const wo = db.prepare("SELECT * FROM work_orders WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
   if (!wo) return res.status(404).json({ error: { code: "not_found" } });
@@ -1749,7 +1776,11 @@ app.patch("/api/work-orders/:id", requireAuth, modGate("jobs", "edit"), (req: an
   const wo = db.prepare("SELECT * FROM work_orders WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
   if (!wo) return res.status(404).json({ error: { code: "not_found" } });
   const b = req.body || {};
-  const status = b.status !== undefined ? (WO_STATUSES.includes(b.status) ? b.status : wo.status) : wo.status;
+  let status = b.status !== undefined ? (WO_STATUSES.includes(b.status) ? b.status : wo.status) : wo.status;
+  if (b.status === undefined && b.scheduled_start !== undefined) {
+    if (b.scheduled_start && status === "planned") status = "scheduled";
+    if (!b.scheduled_start && status === "scheduled") status = "planned";
+  }
   if (status === "in_progress" && wo.status !== "in_progress" && !(b as any).force) {
     const blocker = dependencyBlock(req.user.workspace_id, { ...wo, depends_on_id: b.depends_on_id !== undefined ? b.depends_on_id : wo.depends_on_id });
     if (blocker) return res.status(422).json({ error: { code: "blocked_by", message: `${blocker.display_no} (${blocker.title}) must be completed first.`, blocker } });
@@ -1786,6 +1817,18 @@ app.patch("/api/work-orders/:id", requireAuth, modGate("jobs", "edit"), (req: an
   const projectStage = wo.job_id ? syncProjectStageFromWOs(req.user.workspace_id, wo.job_id, req.user.id) : null;
   if (status === "completed" && wo.status !== "completed") { try { const owners = (db.prepare("SELECT id FROM users WHERE workspace_id=? AND role IN ('OWNER','APPROVER') AND active=1").all(req.user.workspace_id) as any[]).map((o: any) => o.id).filter((id: string) => id !== req.user.id); if (owners.length) notify(req.user.workspace_id, owners, "wo.completed", "Work order completed", `${woDisplayNo(db.prepare("SELECT * FROM jobs WHERE id=?").get(wo.job_id), wo.seq)} — ${wo.title} was completed by ${req.user.name}.`, null, { type: "job", id: wo.job_id }); } catch { /* best-effort */ } }
   res.json({ ...decorateWO(req.user.workspace_id, db.prepare("SELECT * FROM work_orders WHERE id=?").get(wo.id)), project_stage: projectStage });
+});
+app.put("/api/work-orders/:id/crew", requireAuth, modGate("jobs", "edit"), (req: any, res) => {
+  const wo = db.prepare("SELECT * FROM work_orders WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
+  if (!wo) return res.status(404).json({ error: { code: "not_found" } });
+  const crew = Array.isArray(req.body?.crew) ? req.body.crew : [];
+  db.prepare("DELETE FROM work_order_crew WHERE work_order_id=? AND workspace_id=?").run(wo.id, req.user.workspace_id);
+  for (const c of crew) {
+    if (!c?.worker_id && !c?.user_id) continue;
+    try { db.prepare("INSERT INTO work_order_crew (id,workspace_id,work_order_id,worker_id,user_id) VALUES (?,?,?,?,?)").run(uid("woc"), req.user.workspace_id, wo.id, c.worker_id || null, c.user_id || null); } catch { /* dup */ }
+  }
+  audit(req.user.workspace_id, req.user.id, "wo.crew_set", "work_order", wo.id, { crew: crew.length });
+  res.json(decorateWO(req.user.workspace_id, wo));
 });
 app.post("/api/work-orders/:id/crew", requireAuth, modGate("jobs", "edit"), (req: any, res) => {
   const wo = db.prepare("SELECT * FROM work_orders WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
@@ -3164,7 +3207,7 @@ app.post("/api/public/backlog-audit", (req: any, res) => { const rows = Array.is
 app.get("/audit", (_req: any, res) => { res.setHeader("Content-Type", "text/html"); res.send(AUDIT_PAGE); });
 app.get("/api/admin/activation", requireAuth, requirePlatformAdmin, (_req: any, res) => { const wss = db.prepare("SELECT id, name, plan, created_at FROM workspaces ORDER BY created_at").all() as any[]; const M = ["has_leads", "has_proposals", "has_decided_approval", "has_jobs", "has_won", "has_team"]; const rows = wss.map(w => { const c = (sql: string) => (db.prepare(sql).get(w.id) as any)?.c || 0; return { workspace: w.name, plan: w.plan, has_leads: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=?") > 0, has_proposals: c("SELECT COUNT(*) c FROM proposals WHERE workspace_id=?") > 0, has_decided_approval: c("SELECT COUNT(*) c FROM approvals WHERE workspace_id=? AND decision IS NOT NULL") > 0, has_jobs: c("SELECT COUNT(*) c FROM jobs WHERE workspace_id=?") > 0, has_won: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=? AND state='WON'") > 0, has_team: c("SELECT COUNT(*) c FROM users WHERE workspace_id=?") > 1 }; }); const summary: any = {}; for (const m of M) summary[m] = rows.length ? Math.round(1000 * rows.filter(r => (r as any)[m]).length / rows.length) / 10 : 0; res.json({ workspaces: rows, milestone_pct: summary }); });
 app.get("/api/metrics/periods", requireAuth, (req: any, res) => { const ws = req.user.workspace_id; const dow = (new Date().getUTCDay() + 6) % 7; const monday = new Date(Date.now() - dow * 86400000); monday.setUTCHours(0, 0, 0, 0); const thisStart = monday.toISOString(); const lastStart = new Date(monday.getTime() - 7 * 86400000).toISOString(); const win = (a: string, b: string | null) => { const c = (sql: string, ...p: any[]) => (db.prepare(sql).get(...p) as any)?.v || 0; const cond = (col: string) => b ? `${col}>=? AND ${col}<?` : `${col}>=?`; const args = b ? [ws, a, b] : [ws, a]; return { leads_created: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND ${cond("created_at")}`, ...args), proposals_sent: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND ${cond("sent_at")}`, ...args), proposals_live: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='live' AND ${cond("sent_at")}`, ...args), proposals_test_mode: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='test' AND ${cond("sent_at")}`, ...args), won: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND state='WON' AND ${cond("updated_at")}`, ...args), jobs_created: c(`SELECT COUNT(*) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args), signed_value: c(`SELECT COALESCE(SUM(value),0) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args) }; }; res.json({ this_week: win(thisStart, null), last_week: win(lastStart, thisStart), week_start: thisStart, note: "Event counts by timestamp in each window (Mon–Sun UTC). Won is counted when the lead entered WON (updated_at); signed value sums jobs created in the window." }); });
-export const APP_VERSION = "v181";
+export const APP_VERSION = "v182";
 app.get("/api/health/deep", (_req: any, res) => { let dbOk = true; try { db.prepare("SELECT 1").get(); } catch { dbOk = false; } res.json({ ok: dbOk, db: dbOk ? "ok" : "error", version: APP_VERSION, jobs: jobStats(), outbox_pending: outboxPending(), time: now() }); });
 app.get("/api/admin/platform", requireAuth, requirePlatformAdmin, (_req: any, res) => { res.json({ workspaces: (db.prepare("SELECT COUNT(*) c FROM workspaces").get() as any).c, users: (db.prepare("SELECT COUNT(*) c FROM users").get() as any).c, jobs: jobStats(), outbox_pending: outboxPending(), dead_jobs: db.prepare("SELECT id, kind, attempts, last_error, created_at FROM background_jobs WHERE status='dead' ORDER BY created_at DESC LIMIT 10").all(), dead_deliveries: (db.prepare("SELECT COUNT(*) c FROM outcome_deliveries WHERE last_status IN ('dead','dead_letter','failed') AND superseded_at IS NULL").get() as any).c }); });
 app.post("/api/admin/impersonate", requireAuth, requirePlatformAdmin, (req: any, res) => {

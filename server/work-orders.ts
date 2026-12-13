@@ -34,7 +34,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS work_order_crew (
 export const WO_STATUSES = ["planned", "scheduled", "in_progress", "on_hold", "completed", "cancelled"];
 const pad2 = (n: number) => String(n).padStart(2, "0");
 export function woDisplayNo(job: any, seq: number): string {
-  return job?.project_no ? `${job.project_no}-W${pad2(seq)}` : `WO-${pad2(seq)}`;
+  return job?.project_no ? `${job.project_no}-${pad2(job.project_iter ?? 0)}-W${pad2(seq)}` : `WO-${pad2(seq)}`;
 }
 export function decorateWO(ws: string, wo: any, job?: any): any {
   const j = job || db.prepare("SELECT * FROM jobs WHERE id=?").get(wo.job_id) as any;
