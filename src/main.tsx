@@ -4763,7 +4763,7 @@ function ProjectInvoices({ id, j, d, load, setMsg }: any) {
     {(d.invoices || []).some((x: any) => x.balance > 0 && !["void", "draft", "paid"].includes(x.status)) && <RecordPaymentPanel projectInvoices={d.invoices} jobId={id} onDone={load} />}
   </div>;
 }
-function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) {
+function JobDetail({ id, users, me, priceBook, close, refresh, openLead, openJob }: any) {
   const [d, setD] = useState<any>(null); const [tab, setTab] = useState("overview"); const [msg, setMsg] = useState(""); const [timeSheet, setTimeSheet] = useState(false); const [packetOpen, setPacketOpen] = useState(false); const tabsRef = useRef<any>(null); const [startPick, setStartPick] = useState<any>(null);
   const goTab = (t: string) => { setTab(t); setTimeout(() => { try { tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }, 60); };
   const [co, setCo] = useState<any>({ delta_scope: "", delta_total: "" }); const [sched, setSched] = useState<any>({ worker_name: "", work_date: new Date().toISOString().slice(0, 10), note: "" }); const [schedPick, setSchedPick] = useState<any>(null); const [visitPick, setVisitPick] = useState<any>(null); const [gateOff, setGateOff] = useState(false); const kbRef = useRef<any>(null);
@@ -4844,10 +4844,40 @@ function JobDetail({ id, users, me, priceBook, close, refresh, openLead }: any) 
       <JobFiles jobId={id} />
       <ProjectFiles jobId={id} />
       <ProjectInvoices id={id} j={j} d={d} load={load} setMsg={setMsg} />
-      <p className="muted" style={{ margin: "12px 0 2px" }}>Project <b>{j.project_no || "—"}</b> · revision <b>-{String(j.project_iter ?? 0).padStart(2, "0")}</b> — the original contract is -00; every approved change order advances the revision.</p>
+      <p className="muted" style={{ margin: "12px 0 2px" }}>Project <b>{j.project_no || "—"}-{String(j.project_iter ?? 0).padStart(2, "0")}</b>{d.parent_job ? <> — change order of the master project</> : <> — the master contract is -00; every approved change order becomes its own sub-project -01, -02…</>}</p>
+      {d.parent_job && <div className="rowflex" style={{ gap: 10, alignItems: "center", border: "1px solid var(--ds-line)", borderRadius: 12, padding: "10px 14px", margin: "8px 0" }}>
+        <span style={{ fontSize: 13.5 }}>This is a <b>change-order sub-project</b> of <b>{d.parent_job.project_no || "the master"}-{String(d.parent_job.project_iter ?? 0).padStart(2, "0")}</b> — its contract, work orders and invoices are its own; totals roll up to the master.</span>
+        {openJob && <button className="btn ghost small" onClick={() => openJob(d.parent_job.id)}>Open master project</button>}
+      </div>}
       <h4>Change orders</h4>
-      {d.change_orders.map((c: any) => <p key={c.id} style={{ margin: "5px 0" }}><b>{money(c.delta_total)}</b> — {c.delta_scope} · <span className="tinyBadge">{c.status}</span>{c.status === "approved" && c.project_iter != null ? <span className="tinyBadge">rev -{String(c.project_iter).padStart(2, "0")}</span> : ""} {c.status === "draft" && <button className="btn ghost small" onClick={async () => { await api(`/api/change-orders/${c.id}/status`, { method: "POST", body: { status: "approved" } }); setMsg("Change order approved — added to the job value ✓"); load(); }}>Approve (adds to job value)</button>}</p>)}
-      <div className="rowflex"><input placeholder="Scope change — e.g. extra boring location" value={co.delta_scope} onChange={e => setCo({ ...co, delta_scope: e.target.value })} style={{ flex: 1 }} /><input type="number" placeholder="$ delta" style={{ width: 110 }} value={co.delta_total} onChange={e => setCo({ ...co, delta_total: e.target.value })} /><button className="btn ghost small" disabled={!co.delta_scope} onClick={async () => { await api(`/api/jobs/${id}/change-orders`, { method: "POST", body: { delta_scope: co.delta_scope, delta_total: Number(co.delta_total) || 0 } }); setCo({ delta_scope: "", delta_total: "" }); load(); }}>Add change order</button></div>
+      {(d.change_orders || []).length === 0 && <p className="muted" style={{ margin: "4px 0 8px" }}>No change orders yet. Approving one creates its own sub-project with its own proposal, contract, work orders and invoices.</p>}
+      {(d.change_orders || []).map((c: any) => <div key={c.id} style={{ border: "1px solid var(--ds-line)", borderRadius: 12, padding: "10px 14px", margin: "8px 0" }}>
+        <div className="rowflex" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <b style={{ fontSize: 14 }}>{c.child ? `${c.child.project_no || j.project_no || ""}-${String(c.child.project_iter ?? c.project_iter ?? 0).padStart(2, "0")}` : "Change order"}</b>
+          <span style={{ flex: 1, minWidth: 160, fontSize: 13.5 }}>{c.title || c.delta_scope || "—"}</span>
+          <b style={{ fontVariantNumeric: "tabular-nums" }}>{money(c.delta_total)}</b>
+          <span className="tinyBadge">{c.status.replaceAll("_", " ")}</span>
+          {c.child && <span className="muted" style={{ fontSize: 12.5 }}>{String(c.child.stage || "").replaceAll("_", " ").toLowerCase()}{c.child.balance > 0 ? ` · ${money(c.child.balance)} due` : ""}</span>}
+          {c.child && openJob && <button className="btn small" onClick={() => openJob(c.child.id)}>Open sub-project</button>}
+          {c.status !== "approved" && c.status !== "rejected" && <>
+            <button className="btn small" onClick={async () => { try { await api(`/api/change-orders/${c.id}/status`, { method: "POST", body: { status: "approved" } }); toast("Change order approved — sub-project created ✓"); load(); refresh && refresh(); } catch (e: any) { setMsg(e.serverMessage || e.message); } }}>Approve — create sub-project</button>
+            <button className="btn ghost small" onClick={async () => { await api(`/api/change-orders/${c.id}/status`, { method: "POST", body: { status: "rejected" } }).catch(() => {}); load(); }}>Reject</button>
+          </>}
+        </div>
+        {c.delta_scope && c.title && <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>{c.delta_scope}</div>}
+      </div>)}
+      <div style={{ border: "1px dashed var(--ds-line)", borderRadius: 12, padding: "12px 14px", margin: "10px 0" }}>
+        <b style={{ fontSize: 13.5 }}>New change order</b>
+        <div className="rowflex" style={{ gap: 10, marginTop: 8, flexWrap: "wrap", alignItems: "end" }}>
+          <label className="f" style={{ flex: 2, minWidth: 200 }}>Title<input placeholder="e.g. Extra boring location" value={co.title || ""} onChange={e => setCo({ ...co, title: e.target.value })} /></label>
+          <label className="f" style={{ width: 140 }}>Amount $<input type="number" placeholder="0" value={co.delta_total} onChange={e => setCo({ ...co, delta_total: e.target.value })} /></label>
+        </div>
+        <label className="f" style={{ marginTop: 8 }}>Scope of the extra work<textarea rows={2} placeholder="What exactly is being added, where, and any conditions…" value={co.delta_scope} onChange={e => setCo({ ...co, delta_scope: e.target.value })} /></label>
+        <div className="rowflex" style={{ gap: 8, marginTop: 10, alignItems: "center" }}>
+          <button className="btn small" disabled={!(co.title || co.delta_scope) || !(Number(co.delta_total) > 0)} onClick={async () => { try { await api(`/api/jobs/${id}/change-orders`, { method: "POST", body: { title: co.title, delta_scope: co.delta_scope, delta_total: Number(co.delta_total) } }); setCo({ title: "", delta_scope: "", delta_total: "" }); toast("Change order created — approve it to spin up the sub-project ✓"); load(); } catch (e: any) { setMsg(e.serverMessage || e.message); } }}>Create change order</button>
+          <span className="muted" style={{ fontSize: 12.5 }}>On approval it becomes sub-project -{String((d.change_orders || []).filter((c: any) => c.child).length + 1).padStart(2, "0")} with its own proposal, contract, work orders and invoices.</span>
+        </div>
+      </div>
       {d.field_reports.length > 0 && <><h4>Recent field reports</h4>{d.field_reports.slice(0, 5).map((f: any) => <p key={f.id} className="muted" style={{ margin: "4px 0" }}>{f.report_date} — {f.manager || "worker"} · {f.status}</p>)}</>}
     </div>}
     {tab === "feed" && <div><FeedPanel type="job" id={id} /><div style={{ marginTop: 16 }}><NotesPanel type="job" id={id} /></div></div>}
@@ -7082,7 +7112,7 @@ const [pending, setPending] = useState(0); const [creating, setCreating] = useSt
       {nav.view === "billing" && viewOK && <Billing />}
       {nav.view === "admin" && viewOK && <Admin />}
       </EB>
-      {jobOpen && <EB key={"job" + jobOpen}><JobDetail id={jobOpen} users={users} me={user} priceBook={priceBook} close={() => setJobOpen(null)} refresh={() => setTick(t => t + 1)} openLead={(lid: string) => { setJobOpen(null); setLeadId(lid); }} /></EB>}
+      {jobOpen && <EB key={"job" + jobOpen}><JobDetail id={jobOpen} users={users} me={user} priceBook={priceBook} close={() => setJobOpen(null)} refresh={() => setTick(t => t + 1)} openLead={(lid: string) => { setJobOpen(null); setLeadId(lid); }} openJob={(jid: string) => setJobOpen(jid)} /></EB>}
       {custOpen && <EB key={"cust" + custOpen}><CustomerDetail id={custOpen} close={() => setCustOpen(null)} openLead={openLead} openJob={(id: string) => setJobOpen(id)} /></EB>}
       {!agentOpen && <button className="fabCopilot" title="Open Copilot" onClick={() => setAgentOpen(true)}><Ico n="zap" s={24} />{pending > 0 && <span className="fabBadge">{pending}</span>}</button>}
       {agentOpen && <EB><AgentPanel close={() => setAgentOpen(false)} focusId={agentFocus} /></EB>}

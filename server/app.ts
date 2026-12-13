@@ -2167,7 +2167,12 @@ app.get("/api/jobs/:id", requireAuth, (req: any, res) => {
   const schedule = db.prepare("SELECT s.*, COALESCE(w.name, u.name) worker FROM job_schedule s LEFT JOIN workers w ON w.id=s.worker_id LEFT JOIN users u ON u.id=s.user_id WHERE s.lead_id=? ORDER BY s.work_date").all(j.lead_id);
   const documents = db.prepare("SELECT * FROM documents WHERE job_id=? OR lead_id=?").all(j.id, j.lead_id);
   const reports = db.prepare("SELECT f.*, COALESCE(w.name,u.name) manager FROM field_reports f LEFT JOIN workers w ON w.id=f.worker_id LEFT JOIN users u ON u.id=f.manager_id WHERE f.lead_id=? ORDER BY f.report_date DESC LIMIT 20").all(j.lead_id);
-  const changeOrders = db.prepare("SELECT * FROM change_orders WHERE job_id=? OR lead_id=? ORDER BY created_at DESC").all(j.id, j.lead_id);
+  backfillChangeOrderProjects();
+  const changeOrders = (db.prepare("SELECT * FROM change_orders WHERE job_id=? ORDER BY created_at DESC").all(j.id) as any[]).map((co: any) => {
+    const child = co.child_job_id ? db.prepare("SELECT id, stage, project_no, project_iter, value FROM jobs WHERE id=?").get(co.child_job_id) as any : null;
+    return { ...co, child: child ? { ...child, balance: Math.round(((db.prepare("SELECT COALESCE(SUM(total-paid_amount),0) s FROM invoices WHERE job_id=? AND status NOT IN ('draft','void','paid')").get(child.id) as any)?.s || 0) * 100) / 100 } : null };
+  });
+  const parentJob = j.parent_job_id ? db.prepare("SELECT id, project_no, project_iter, stage FROM jobs WHERE id=?").get(j.parent_job_id) as any : null;
   const origin = db.prepare("SELECT l.id lead_id, l.lead_no, l.service_requested, l.state lead_state, p.id proposal_id, p.quote_no, p.total proposal_total, p.status proposal_status FROM leads l LEFT JOIN proposals p ON p.id=? WHERE l.id=?").get(j.proposal_id || "", j.lead_id) as any;
   const originRow = (origin && origin.proposal_id) ? origin : db.prepare("SELECT l.id lead_id, l.lead_no, l.service_requested, l.state lead_state, p.id proposal_id, p.quote_no, p.total proposal_total, p.status proposal_status FROM leads l LEFT JOIN proposals p ON p.lead_id=l.id AND p.status='signed' WHERE l.id=? ORDER BY p.version DESC, p.created_at DESC LIMIT 1").get(j.lead_id) as any;
   const invoices = (db.prepare("SELECT * FROM invoices WHERE job_id=? ORDER BY created_at DESC").all(j.id) as any[]).map((i: any) => { const tok = ensureInvoiceToken(i); return { ...i, token: tok, link: "/invoice/" + tok, lines: JSON.parse(i.lines || "[]"), balance: Math.round(((i.total || 0) - (i.paid_amount || 0)) * 100) / 100, ...depositInfoForInvoice(i) }; });
@@ -2176,7 +2181,7 @@ app.get("/api/jobs/:id", requireAuth, (req: any, res) => {
   const emails = db.prepare("SELECT id, from_name, from_email, subject, body, status, created_at FROM inbox_items WHERE workspace_id=? AND lead_id=? ORDER BY created_at DESC LIMIT 20").all(req.user.workspace_id, j.lead_id);
   const depTakenTotal = (db.prepare("SELECT COALESCE(SUM(p.amount),0) v FROM payments p JOIN proposals pr ON pr.id=p.proposal_id WHERE p.workspace_id=? AND pr.lead_id=? AND p.status='paid' AND (p.kind='deposit' OR p.kind IS NULL)").get(req.user.workspace_id, j.lead_id) as any)?.v || 0;
   const depAppliedTotal = (db.prepare("SELECT COALESCE(SUM(p.amount),0) v FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE p.workspace_id=? AND i.lead_id=? AND p.kind='deposit_credit' AND p.status='applied'").get(req.user.workspace_id, j.lead_id) as any)?.v || 0;
-  res.json({ job: jobView(j), close_readiness: closeReadiness(req.user.workspace_id, j), derived_stage: derivedStage(req.user.workspace_id, j), variance: jobVariance(req.user.workspace_id, j), money: (() => { const jm: any = jobMoney(req.user.workspace_id, j); if (!canSeeMargin(req.user)) { jm.margin = undefined; jm.margin_pct = undefined; jm.projected_margin = undefined; jm.projected_margin_pct = undefined; } return jm; })(), labor, schedule, documents, field_reports: reports, change_orders: changeOrders, invoices, deposits: { taken: Math.round(depTakenTotal * 100) / 100, applied: Math.round(depAppliedTotal * 100) / 100, available: depositsAvailable(req.user.workspace_id, j.lead_id) }, site_visits: siteVisits, emails, pending_approval: pendAppr || null, origin: originRow || { lead_id: j.lead_id } });
+  res.json({ job: jobView(j), close_readiness: closeReadiness(req.user.workspace_id, j), derived_stage: derivedStage(req.user.workspace_id, j), variance: jobVariance(req.user.workspace_id, j), money: (() => { const jm: any = jobMoney(req.user.workspace_id, j); if (!canSeeMargin(req.user)) { jm.margin = undefined; jm.margin_pct = undefined; jm.projected_margin = undefined; jm.projected_margin_pct = undefined; } return jm; })(), labor, schedule, documents, field_reports: reports, change_orders: changeOrders, parent_job: parentJob, invoices, deposits: { taken: Math.round(depTakenTotal * 100) / 100, applied: Math.round(depAppliedTotal * 100) / 100, available: depositsAvailable(req.user.workspace_id, j.lead_id) }, site_visits: siteVisits, emails, pending_approval: pendAppr || null, origin: originRow || { lead_id: j.lead_id } });
 });
 // v178: project stage follows its work orders. Starting a WO starts the
 // project; completing the last open WO completes the work; reopening a WO
@@ -2364,12 +2369,50 @@ app.get("/api/jobs/:id/packet/download", requireAuth, async (req: any, res) => {
   res.setHeader("Content-Type", "application/zip"); res.setHeader("Content-Disposition", `attachment; filename="job-packet-${slug}.zip"`);
   res.send(zipBundle(files));
 });
+// v181: a change order is its own project linked to the master.
+// Approval creates the child (-01, -02, …) with its own proposal draft,
+// contract, work orders, invoices. Master money rolls children up.
+function createChangeOrderProject(ws: string, master: any, co: any) {
+  if (co.child_job_id) return db.prepare("SELECT * FROM jobs WHERE id=?").get(co.child_job_id) as any;
+  const sib = db.prepare("SELECT COALESCE(MAX(project_iter),0) m FROM jobs WHERE workspace_id=? AND parent_job_id=?").get(ws, master.id) as any;
+  const iter = (sib?.m || 0) + 1;
+  const childId = uid("job");
+  const title = co.title || co.delta_scope || "Change order";
+  // draft proposal carrying the CO scope + amount — send/sign like any quote
+  const propId = uid("prop");
+  const lines = [{ description: title, qty: 1, price: Number(co.delta_total) || 0 }];
+  try {
+    db.prepare("INSERT INTO proposals (id,workspace_id,lead_id,version,status,line_items,total,created_at) VALUES (?,?,?,?, 'draft', ?, ?, ?)")
+      .run(propId, ws, master.lead_id, 1, JSON.stringify(lines), Number(co.delta_total) || 0, now());
+  } catch { /* proposal is a convenience; the child contract stands alone */ }
+  db.prepare(`INSERT INTO jobs (id,workspace_id,lead_id,proposal_id,stage,value,sector,created_from,special_instructions,stage_changed_at,created_at,updated_at,parent_job_id,project_no,project_iter)
+    VALUES (?,?,?,?, 'AWAITING_SCHEDULING', ?, ?, 'change_order', ?, ?, ?, ?, ?, ?, ?)`)
+    .run(childId, ws, master.lead_id, propId, Number(co.delta_total) || 0, master.sector || "private",
+      (title + (co.delta_scope && co.delta_scope !== title ? "\n" + co.delta_scope : "")).slice(0, 4000), now(), now(), now(), master.id, master.project_no || null, iter);
+  db.prepare("UPDATE change_orders SET child_job_id=?, project_iter=? WHERE id=?").run(childId, iter, co.id);
+  return db.prepare("SELECT * FROM jobs WHERE id=?").get(childId) as any;
+}
+// Backfill: approved COs from before v181 become sub-projects; reverse the
+// old approve-time value bump so the amount lives only on the child.
+let coBackfillDone = false;
+function backfillChangeOrderProjects() {
+  if (coBackfillDone) return; coBackfillDone = true;
+  try {
+  const legacy = db.prepare("SELECT * FROM change_orders WHERE status='approved' AND job_id IS NOT NULL AND (child_job_id IS NULL OR child_job_id='')").all() as any[];
+  for (const co of legacy) {
+    const master = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(co.job_id, co.workspace_id) as any;
+    if (!master) continue;
+    createChangeOrderProject(co.workspace_id, master, co);
+    db.prepare("UPDATE jobs SET value=MAX(0, COALESCE(value,0)-?), updated_at=? WHERE id=?").run(co.delta_total || 0, now(), master.id);
+  }
+  } catch { coBackfillDone = false; }
+}
 app.post("/api/jobs/:id/change-orders", requireAuth, (req: any, res) => {
   const j = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(req.params.id, req.user.workspace_id) as any;
   if (!j) return res.status(404).json({ error: { code: "not_found" } });
   const id = uid("co");
-  db.prepare("INSERT INTO change_orders (id,workspace_id,job_id,lead_id,delta_scope,delta_total,status,created_at) VALUES (?,?,?,?,?,?,?,?)")
-    .run(id, req.user.workspace_id, j.id, j.lead_id, String(req.body.delta_scope || ""), Number(req.body.delta_total) || 0, req.body.status || "draft", now());
+  db.prepare("INSERT INTO change_orders (id,workspace_id,job_id,lead_id,delta_scope,delta_total,status,created_at,title) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run(id, req.user.workspace_id, j.id, j.lead_id, String(req.body.delta_scope || ""), Number(req.body.delta_total) || 0, req.body.status || "draft", now(), String(req.body.title || "").slice(0, 200) || null);
   res.status(201).json(db.prepare("SELECT * FROM change_orders WHERE id=?").get(id));
 });
 app.post("/api/change-orders/:id/status", requireAuth, (req: any, res) => {
@@ -2377,10 +2420,19 @@ app.post("/api/change-orders/:id/status", requireAuth, (req: any, res) => {
   if (!co) return res.status(404).json({ error: { code: "not_found" } });
   const to = String(req.body.status || "");
   if (!["draft", "sent", "approved", "rejected"].includes(to)) return res.status(422).json({ error: { code: "bad_status" } });
+  backfillChangeOrderProjects();
   db.prepare("UPDATE change_orders SET status=? WHERE id=?").run(to, co.id);
-  if (to === "approved" && co.job_id) db.prepare("UPDATE jobs SET value=COALESCE(value,0)+?, updated_at=? WHERE id=?").run(co.delta_total || 0, now(), co.job_id);
-  // v117 (S8): an approved change order advances the project revision — P26-264-00 → -01 → -02
-  if (to === "approved" && co.status !== "approved" && co.job_id) { const no = bumpProjectIteration(req.user.workspace_id, co.job_id); const jj = db.prepare("SELECT project_iter FROM jobs WHERE id=?").get(co.job_id) as any; db.prepare("UPDATE change_orders SET project_iter=? WHERE id=?").run(jj?.project_iter ?? null, co.id); audit(req.user.workspace_id, req.user.id, "change_order.approved", "change_order", co.id, { project_no: no, delta_total: co.delta_total }); }
+  if (to === "approved" && co.status !== "approved" && co.job_id) {
+    const master = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(co.job_id, req.user.workspace_id) as any;
+    if (master) { const child = createChangeOrderProject(req.user.workspace_id, master, co); audit(req.user.workspace_id, req.user.id, "change_order.approved", "change_order", co.id, { child_job_id: child?.id, project_iter: child?.project_iter, delta_total: co.delta_total }); }
+  }
+  if (to === "rejected" && co.child_job_id) {
+    const child = db.prepare("SELECT * FROM jobs WHERE id=?").get(co.child_job_id) as any;
+    const started = child && (db.prepare("SELECT COUNT(*) c FROM work_orders WHERE job_id=? AND status IN ('in_progress','completed')").get(child.id) as any).c > 0;
+    const invoiced = child && (db.prepare("SELECT COUNT(*) c FROM invoices WHERE job_id=? AND status<>'void'").get(child.id) as any).c > 0;
+    if (child && !started && !invoiced && !["CLOSED", "CANCELLED"].includes(child.stage))
+      db.prepare("UPDATE jobs SET stage='CANCELLED', stage_changed_at=?, updated_at=? WHERE id=?").run(now(), now(), child.id);
+  }
   res.json(db.prepare("SELECT * FROM change_orders WHERE id=?").get(co.id));
 });
 app.post("/api/documents/:id/chase", requireAuth, async (req: any, res) => {
@@ -3112,7 +3164,7 @@ app.post("/api/public/backlog-audit", (req: any, res) => { const rows = Array.is
 app.get("/audit", (_req: any, res) => { res.setHeader("Content-Type", "text/html"); res.send(AUDIT_PAGE); });
 app.get("/api/admin/activation", requireAuth, requirePlatformAdmin, (_req: any, res) => { const wss = db.prepare("SELECT id, name, plan, created_at FROM workspaces ORDER BY created_at").all() as any[]; const M = ["has_leads", "has_proposals", "has_decided_approval", "has_jobs", "has_won", "has_team"]; const rows = wss.map(w => { const c = (sql: string) => (db.prepare(sql).get(w.id) as any)?.c || 0; return { workspace: w.name, plan: w.plan, has_leads: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=?") > 0, has_proposals: c("SELECT COUNT(*) c FROM proposals WHERE workspace_id=?") > 0, has_decided_approval: c("SELECT COUNT(*) c FROM approvals WHERE workspace_id=? AND decision IS NOT NULL") > 0, has_jobs: c("SELECT COUNT(*) c FROM jobs WHERE workspace_id=?") > 0, has_won: c("SELECT COUNT(*) c FROM leads WHERE workspace_id=? AND state='WON'") > 0, has_team: c("SELECT COUNT(*) c FROM users WHERE workspace_id=?") > 1 }; }); const summary: any = {}; for (const m of M) summary[m] = rows.length ? Math.round(1000 * rows.filter(r => (r as any)[m]).length / rows.length) / 10 : 0; res.json({ workspaces: rows, milestone_pct: summary }); });
 app.get("/api/metrics/periods", requireAuth, (req: any, res) => { const ws = req.user.workspace_id; const dow = (new Date().getUTCDay() + 6) % 7; const monday = new Date(Date.now() - dow * 86400000); monday.setUTCHours(0, 0, 0, 0); const thisStart = monday.toISOString(); const lastStart = new Date(monday.getTime() - 7 * 86400000).toISOString(); const win = (a: string, b: string | null) => { const c = (sql: string, ...p: any[]) => (db.prepare(sql).get(...p) as any)?.v || 0; const cond = (col: string) => b ? `${col}>=? AND ${col}<?` : `${col}>=?`; const args = b ? [ws, a, b] : [ws, a]; return { leads_created: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND ${cond("created_at")}`, ...args), proposals_sent: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND ${cond("sent_at")}`, ...args), proposals_live: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='live' AND ${cond("sent_at")}`, ...args), proposals_test_mode: c(`SELECT COUNT(*) v FROM proposals WHERE workspace_id=? AND delivery_mode='test' AND ${cond("sent_at")}`, ...args), won: c(`SELECT COUNT(*) v FROM leads WHERE workspace_id=? AND state='WON' AND ${cond("updated_at")}`, ...args), jobs_created: c(`SELECT COUNT(*) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args), signed_value: c(`SELECT COALESCE(SUM(value),0) v FROM jobs WHERE workspace_id=? AND ${cond("created_at")}`, ...args) }; }; res.json({ this_week: win(thisStart, null), last_week: win(lastStart, thisStart), week_start: thisStart, note: "Event counts by timestamp in each window (Mon–Sun UTC). Won is counted when the lead entered WON (updated_at); signed value sums jobs created in the window." }); });
-export const APP_VERSION = "v180";
+export const APP_VERSION = "v181";
 app.get("/api/health/deep", (_req: any, res) => { let dbOk = true; try { db.prepare("SELECT 1").get(); } catch { dbOk = false; } res.json({ ok: dbOk, db: dbOk ? "ok" : "error", version: APP_VERSION, jobs: jobStats(), outbox_pending: outboxPending(), time: now() }); });
 app.get("/api/admin/platform", requireAuth, requirePlatformAdmin, (_req: any, res) => { res.json({ workspaces: (db.prepare("SELECT COUNT(*) c FROM workspaces").get() as any).c, users: (db.prepare("SELECT COUNT(*) c FROM users").get() as any).c, jobs: jobStats(), outbox_pending: outboxPending(), dead_jobs: db.prepare("SELECT id, kind, attempts, last_error, created_at FROM background_jobs WHERE status='dead' ORDER BY created_at DESC LIMIT 10").all(), dead_deliveries: (db.prepare("SELECT COUNT(*) c FROM outcome_deliveries WHERE last_status IN ('dead','dead_letter','failed') AND superseded_at IS NULL").get() as any).c }); });
 app.post("/api/admin/impersonate", requireAuth, requirePlatformAdmin, (req: any, res) => {
@@ -3361,7 +3413,7 @@ app.post("/api/change-orders/:id/decide", requireAuth, (req: any, res) => {
   const decision = req.body.decision === "approved" ? "approved" : "rejected";
   if (decision === "rejected" && !req.body.reason_code) return res.status(422).json({ error: { code: "reason_required" } });
   db.prepare("UPDATE change_orders SET status=? WHERE id=?").run(decision, co.id);
-  if (decision === "approved") { const jid = co.job_id || co.project_id; if (jid) { const no = bumpProjectIteration(req.user.workspace_id, jid); const jj = db.prepare("SELECT project_iter FROM jobs WHERE id=?").get(jid) as any; db.prepare("UPDATE change_orders SET project_iter=? WHERE id=?").run(jj?.project_iter ?? null, co.id); audit(req.user.workspace_id, req.user.id, "change_order.approved", "change_order", co.id, { project_no: no, delta_total: co.delta_total }); } }
+  if (decision === "approved") { const jid = co.job_id || co.project_id; if (jid) { const master = db.prepare("SELECT * FROM jobs WHERE id=? AND workspace_id=?").get(jid, req.user.workspace_id) as any; if (master) { const child = createChangeOrderProject(req.user.workspace_id, master, { ...co, job_id: jid }); audit(req.user.workspace_id, req.user.id, "change_order.approved", "change_order", co.id, { child_job_id: child?.id, project_iter: child?.project_iter, delta_total: co.delta_total }); } } }
   res.json({ ok: true, status: decision });
 });
 
